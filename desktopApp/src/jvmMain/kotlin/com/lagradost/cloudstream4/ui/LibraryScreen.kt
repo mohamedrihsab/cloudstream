@@ -100,6 +100,18 @@ fun LibraryScreen(
             title = "Library",
             subtitle = "${snapshot.items.size} saved  ${snapshot.history.size} history",
             actions = {
+                if (activeTab != LibraryTab.History && filteredItems.isNotEmpty()) {
+                    BlackButton(
+                        text = "Random Pick",
+                        onClick = {
+                            val chosen = filteredItems.randomOrNull()
+                            if (chosen != null) {
+                                onNotify("Random pick: ${chosen.title}")
+                                onOpenDetail(chosen.apiName, chosen.url, chosen.title, chosen.posterUrl)
+                            }
+                        },
+                    )
+                }
                 if (activeTab == LibraryTab.History && snapshot.history.isNotEmpty()) {
                     BlackButton(
                         text = "Clear History",

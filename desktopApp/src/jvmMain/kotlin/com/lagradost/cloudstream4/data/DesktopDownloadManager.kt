@@ -25,16 +25,34 @@ class DesktopDownloadManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, Job>()
+    private val pausedIds = ConcurrentHashMap.newKeySet<String>()
     private val lock = Any()
+    @Volatile
+    private var configuredParallel = settings.general.parallelDownloads.get().coerceIn(1, 6)
+    @Volatile
+    private var queueSemaphore = Semaphore(configuredParallel)
 
     private val _tasks = MutableStateFlow(loadInitialTasks())
     val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
 
+    private fun currentSemaphore(): Semaphore {
+        val desired = settings.general.parallelDownloads.get().coerceIn(1, 6)
+        if (desired != configuredParallel) {
+            synchronized(lock) {
+                if (desired != configuredParallel) {
+                    configuredParallel = desired
+                    queueSemaphore = Semaphore(desired)
+                }
+            }
+        }
+        return queueSemaphore
+    }
+
     private fun loadInitialTasks(): List<DownloadTask> {
         return DesktopStorage.readJson<List<DownloadTask>>(downloadsFile, emptyList()).map { task ->
-            // Downloads interrupted by app exit become Cancelled so users can retry cleanly
+            // Active downloads interrupted by app exit become Paused so partial bytes can resume cleanly
             if (task.status == DownloadStatus.Downloading || task.status == DownloadStatus.Queued) {
-                task.copy(status = DownloadStatus.Cancelled, speedBytesPerSec = 0L)
+                task.copy(status = DownloadStatus.Paused, speedBytesPerSec = 0L)
             } else task
         }
     }
@@ -79,13 +97,41 @@ class DesktopDownloadManager(
             persist(next)
         }
 
-        startJob(task)
+        startJob(task, resumePartial = false)
         return task
+    }
+
+    fun pause(id: String) {
+        val existing = _tasks.value.firstOrNull { it.id == id } ?: return
+        if (existing.status != DownloadStatus.Downloading && existing.status != DownloadStatus.Queued) return
+        pausedIds.add(id)
+        jobs.remove(id)?.cancel()
+        updateTask(id) {
+            it.copy(
+                status = DownloadStatus.Paused,
+                speedBytesPerSec = 0L,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    fun resume(id: String) {
+        val task = _tasks.value.firstOrNull { it.id == id } ?: return
+        if (task.status == DownloadStatus.Downloading || task.status == DownloadStatus.Queued) return
+        pausedIds.remove(id)
+        val queued = task.copy(
+            status = DownloadStatus.Queued,
+            errorMessage = null,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        updateTask(id) { queued }
+        startJob(queued, resumePartial = true)
     }
 
     fun retry(id: String) {
         val task = _tasks.value.firstOrNull { it.id == id } ?: return
         if (task.status == DownloadStatus.Downloading) return
+        pausedIds.remove(id)
         val reset = task.copy(
             status = DownloadStatus.Queued,
             bytesDownloaded = 0L,
@@ -95,10 +141,32 @@ class DesktopDownloadManager(
             updatedAtMs = System.currentTimeMillis(),
         )
         updateTask(id) { reset }
-        startJob(reset)
+        startJob(reset, resumePartial = false)
+    }
+
+    fun moveToFront(id: String) {
+        synchronized(lock) {
+            val target = _tasks.value.firstOrNull { it.id == id } ?: return
+            val next = listOf(target) + _tasks.value.filterNot { it.id == id }
+            _tasks.value = next
+            persist(next)
+        }
+    }
+
+    fun pauseAll() {
+        _tasks.value
+            .filter { it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Queued }
+            .forEach { pause(it.id) }
+    }
+
+    fun resumeAll() {
+        _tasks.value
+            .filter { it.status == DownloadStatus.Paused }
+            .forEach { resume(it.id) }
     }
 
     fun cancel(id: String) {
+        pausedIds.remove(id)
         jobs.remove(id)?.cancel()
         updateTask(id) {
             it.copy(
@@ -110,6 +178,7 @@ class DesktopDownloadManager(
     }
 
     fun remove(id: String, deleteFile: Boolean = false) {
+        pausedIds.remove(id)
         jobs.remove(id)?.cancel()
         val existing = _tasks.value.firstOrNull { it.id == id }
         if (deleteFile && existing != null) {
@@ -130,19 +199,19 @@ class DesktopDownloadManager(
         }
     }
 
-    private fun startJob(task: DownloadTask) {
-        val maxParallel = settings.general.parallelDownloads.get().coerceIn(1, 6)
-        val semaphore = Semaphore(maxParallel)
+    private fun startJob(task: DownloadTask, resumePartial: Boolean) {
+        val semaphore = currentSemaphore()
         val job = scope.launch {
             semaphore.withPermit {
+                if (pausedIds.contains(task.id)) return@withPermit
                 updateTask(task.id) {
                     it.copy(status = DownloadStatus.Downloading, errorMessage = null, updatedAtMs = System.currentTimeMillis())
                 }
                 try {
                     if (task.isHls) {
-                        downloadHls(task)
+                        downloadHls(task, resumePartial)
                     } else {
-                        downloadDirect(task)
+                        downloadDirect(task, resumePartial)
                     }
                     updateTask(task.id) {
                         it.copy(
@@ -152,9 +221,10 @@ class DesktopDownloadManager(
                         )
                     }
                 } catch (_: CancellationException) {
+                    val isPaused = pausedIds.remove(task.id)
                     updateTask(task.id) {
                         it.copy(
-                            status = DownloadStatus.Cancelled,
+                            status = if (isPaused) DownloadStatus.Paused else DownloadStatus.Cancelled,
                             speedBytesPerSec = 0L,
                             updatedAtMs = System.currentTimeMillis(),
                         )
@@ -176,21 +246,33 @@ class DesktopDownloadManager(
         jobs[task.id] = job
     }
 
-    private suspend fun downloadDirect(task: DownloadTask) {
+    private suspend fun downloadDirect(task: DownloadTask, resumePartial: Boolean) {
         val outputFile = File(task.outputPath)
         outputFile.parentFile?.mkdirs()
-        val response = app.get(task.url, headers = task.headers).okhttpResponse
+        val existingBytes = if (resumePartial && outputFile.isFile) outputFile.length() else 0L
+        val requestHeaders = if (existingBytes > 0L) {
+            task.headers + ("Range" to "bytes=$existingBytes-")
+        } else {
+            task.headers
+        }
+        val response = app.get(task.url, headers = requestHeaders).okhttpResponse
         if (!response.isSuccessful) {
             throw IllegalStateException("HTTP ${response.code} ${response.message}")
         }
+        val appendMode = existingBytes > 0L && response.code == 206
         val body = response.body
-        val total = body.contentLength().takeIf { it > 0L }
-        var downloaded = 0L
+        val remainingLen = body.contentLength().takeIf { it > 0L }
+        val total = when {
+            appendMode && remainingLen != null -> existingBytes + remainingLen
+            remainingLen != null -> remainingLen
+            else -> null
+        }
+        var downloaded = if (appendMode) existingBytes else 0L
         var lastEmitMs = System.currentTimeMillis()
-        var lastBytes = 0L
+        var lastBytes = downloaded
 
         body.byteStream().use { input ->
-            outputFile.outputStream().use { output ->
+            java.io.FileOutputStream(outputFile, appendMode).use { output ->
                 val buffer = ByteArray(32 * 1024)
                 while (true) {
                     val read = input.read(buffer)
@@ -200,7 +282,7 @@ class DesktopDownloadManager(
                     val now = System.currentTimeMillis()
                     if (now - lastEmitMs >= 300L) {
                         val deltaBytes = downloaded - lastBytes
-                        val deltaSec = (now - lastEmitMs) / 1000.0
+                        val deltaSec = (now - lastEmitMs).coerceAtLeast(1L) / 1000.0
                         val speed = if (deltaSec > 0) (deltaBytes / deltaSec).toLong() else 0L
                         lastEmitMs = now
                         lastBytes = downloaded
@@ -221,13 +303,12 @@ class DesktopDownloadManager(
         }
     }
 
-    private suspend fun downloadHls(task: DownloadTask) {
+    private suspend fun downloadHls(task: DownloadTask, resumePartial: Boolean) {
         val outputFile = File(task.outputPath)
         outputFile.parentFile?.mkdirs()
         var playlistUrl = task.url
         var playlistText = app.get(playlistUrl, headers = task.headers).text
 
-        // If master playlist, pick the highest-bandwidth variant stream
         val variantUrl = pickBestHlsVariant(playlistUrl, playlistText)
         if (variantUrl != null) {
             playlistUrl = variantUrl
@@ -237,12 +318,19 @@ class DesktopDownloadManager(
         val segments = parseHlsSegments(playlistUrl, playlistText)
         require(segments.isNotEmpty()) { "HLS playlist contained no downloadable segments." }
 
-        var totalBytes = 0L
+        val startIndex = if (resumePartial && outputFile.isFile && outputFile.length() > 0L) {
+            task.completedSegments.coerceIn(0, segments.size)
+        } else {
+            0
+        }
+        val appendMode = startIndex > 0
+        var totalBytes = if (appendMode) outputFile.length() else 0L
         var lastEmitMs = System.currentTimeMillis()
-        var lastBytes = 0L
+        var lastBytes = totalBytes
 
-        outputFile.outputStream().use { output ->
-            segments.forEachIndexed { index, segmentUrl ->
+        java.io.FileOutputStream(outputFile, appendMode).use { output ->
+            for (index in startIndex until segments.size) {
+                val segmentUrl = segments[index]
                 val resp = app.get(segmentUrl, headers = task.headers).okhttpResponse
                 if (!resp.isSuccessful) {
                     throw IllegalStateException("Segment ${index + 1} HTTP ${resp.code}")

@@ -70,6 +70,8 @@ class HomeUiStateHolder(initialProviderName: String) {
     var loadedProviderName by mutableStateOf<String?>(null)
     var lastRefreshToken by mutableStateOf(-1)
     var localRefresh by mutableStateOf(0)
+    var sectionPages by mutableStateOf<Map<String, Int>>(emptyMap())
+    var loadingMoreSection by mutableStateOf<String?>(null)
     val listState = androidx.compose.foundation.lazy.LazyListState()
 }
 
@@ -130,6 +132,7 @@ fun HomeScreen(
             uiState.feedState = LoadState.Success(emptyList())
             uiState.loadedProviderName = activeProvider.name
             uiState.lastRefreshToken = refreshToken
+            uiState.sectionPages = emptyMap()
             return@LaunchedEffect
         }
         uiState.feedState = LoadState.Loading
@@ -138,6 +141,7 @@ fun HomeScreen(
             onSuccess = {
                 uiState.loadedProviderName = activeProvider.name
                 uiState.lastRefreshToken = refreshToken
+                uiState.sectionPages = it.associate { s -> s.name to 1 }
                 LoadState.Success(it)
             },
             onFailure = {
@@ -151,6 +155,7 @@ fun HomeScreen(
     val featuredItem: SearchResponse? = remember(sections) {
         sections.firstOrNull { it.list.isNotEmpty() }?.list?.firstOrNull()
     }
+    val actionScope = rememberCoroutineScope()
 
     if (providerMenuOpen) {
         ProviderPickerDialog(
@@ -199,6 +204,19 @@ fun HomeScreen(
                             )
                         }
                     }
+                }
+                if (sections.any { it.list.isNotEmpty() }) {
+                    BlackButton(
+                        text = "Random Pick",
+                        onClick = {
+                            val pool = sections.flatMap { it.list }.distinctBy { "${it.apiName}::${it.url}" }
+                            val chosen = pool.randomOrNull()
+                            if (chosen != null) {
+                                onNotify("Random pick: ${chosen.name}")
+                                onOpenDetail(chosen.apiName, chosen.url, chosen.name, chosen.posterUrl)
+                            }
+                        },
+                    )
                 }
                 SmallIconActionButton(
                     icon = Res.drawable.ic_refresh,
@@ -327,6 +345,7 @@ fun HomeScreen(
                         }
                     } else {
                         items(sections, key = { it.name }) { section ->
+                            val canPaginate = activeProvider.hasMainPage && activeProvider.mainPage.isNotEmpty()
                             SectionCarousel(
                                 title = section.name,
                                 items = section.list,
@@ -336,6 +355,14 @@ fun HomeScreen(
                                 onItemClick = { item ->
                                     onOpenDetail(item.apiName, item.url, item.name, item.posterUrl)
                                 },
+                                onLoadMore = if (canPaginate) {
+                                    {
+                                        actionScope.launch {
+                                            loadNextSectionPage(activeProvider, uiState, section, onNotify)
+                                        }
+                                    }
+                                } else null,
+                                isLoadingMore = uiState.loadingMoreSection == section.name,
                             )
                         }
                     }
@@ -471,4 +498,49 @@ private suspend fun fetchSinglePage(
     throw ce
 } catch (t: Throwable) {
     Result.failure(t)
+}
+
+private suspend fun loadNextSectionPage(
+    provider: MainAPI,
+    uiState: HomeUiStateHolder,
+    section: HomePageList,
+    onNotify: (String) -> Unit,
+) {
+    if (uiState.loadingMoreSection != null) return
+    val currentSuccess = uiState.feedState as? LoadState.Success ?: return
+    val entry = provider.mainPage.firstOrNull { it.name.equals(section.name, ignoreCase = true) }
+        ?: provider.mainPage.firstOrNull()
+        ?: return
+    val nextPage = (uiState.sectionPages[section.name] ?: 1) + 1
+    uiState.loadingMoreSection = section.name
+    try {
+        val fetched = withContext(Dispatchers.IO) {
+            val resp = provider.getMainPage(
+                nextPage,
+                MainPageRequest(entry.name, entry.data, entry.horizontalImages),
+            )
+            val items = resp?.items.orEmpty()
+            items.firstOrNull { it.name.equals(section.name, ignoreCase = true) }?.list
+                ?: items.flatMap { it.list }
+        }
+        val existingKeys = section.list.mapTo(hashSetOf()) { "${it.apiName}::${it.url}" }
+        val newItems = fetched.filter { "${it.apiName}::${it.url}" !in existingKeys }
+        if (newItems.isEmpty()) {
+            onNotify("No more items in ${section.name}")
+        } else {
+            val updatedSections = currentSuccess.data.map { list ->
+                if (list.name == section.name) {
+                    HomePageList(list.name, list.list + newItems, list.isHorizontalImages)
+                } else list
+            }
+            uiState.feedState = LoadState.Success(updatedSections)
+            uiState.sectionPages = uiState.sectionPages + (section.name to nextPage)
+        }
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        onNotify("Load more failed: ${t.message ?: "unknown error"}")
+    } finally {
+        uiState.loadingMoreSection = null
+    }
 }

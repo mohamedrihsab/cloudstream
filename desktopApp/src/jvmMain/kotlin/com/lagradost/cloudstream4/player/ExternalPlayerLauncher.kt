@@ -4,7 +4,18 @@ import com.lagradost.cloudstream4.DesktopOs
 import com.lagradost.cloudstream4.DesktopPaths
 import com.lagradost.cloudstream4.DesktopPlayerKind
 import com.lagradost.cloudstream4.DesktopPreferences
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.io.RandomAccessFile
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.ByteBuffer
+import java.nio.channels.SocketChannel
+import java.util.UUID
 
 data class DetectedPlayer(
     val kind: DesktopPlayerKind,
@@ -23,7 +34,13 @@ data class PlaybackRequest(
     val fullscreen: Boolean = false,
 )
 
+data class MpvProgressUpdate(
+    val positionSeconds: Long,
+    val durationSeconds: Long,
+)
+
 object ExternalPlayerLauncher {
+    private val ipcJson = Json { ignoreUnknownKeys = true }
 
     fun detectInstalledPlayers(): List<DetectedPlayer> {
         val detected = mutableListOf<DetectedPlayer>()
@@ -100,7 +117,12 @@ object ExternalPlayerLauncher {
         return candidate
     }
 
-    fun launch(request: PlaybackRequest, prefs: DesktopPreferences): Result<String> = runCatching {
+    fun launch(
+        request: PlaybackRequest,
+        prefs: DesktopPreferences,
+        onProgress: ((MpvProgressUpdate) -> Unit)? = null,
+        onFinished: ((MpvProgressUpdate?) -> Unit)? = null,
+    ): Result<String> = runCatching {
         val kind = prefs.resolvedPlayerKind()
         val fullscreen = request.fullscreen || prefs.preferFullscreen.get()
         val fullReq = request.copy(fullscreen = fullscreen)
@@ -135,12 +157,24 @@ object ExternalPlayerLauncher {
             }
         }
 
-        val command = buildCommand(target, fullReq)
-        ProcessBuilder(command).start()
+        val ipcPath = if (target.kind == DesktopPlayerKind.Mpv && (onProgress != null || onFinished != null)) {
+            buildMpvIpcPipePath(UUID.randomUUID().toString().take(12))
+        } else {
+            null
+        }
+        val command = buildCommand(target, fullReq, ipcServerPath = ipcPath)
+        val process = ProcessBuilder(command).start()
+        if (ipcPath != null) {
+            startMpvIpcMonitor(process, ipcPath, onProgress, onFinished)
+        }
         "Launched ${target.displayName}"
     }
 
-    fun buildCommand(player: DetectedPlayer, request: PlaybackRequest): List<String> {
+    fun buildCommand(
+        player: DetectedPlayer,
+        request: PlaybackRequest,
+        ipcServerPath: String? = null,
+    ): List<String> {
         val mergedHeaders = buildMap {
             putAll(request.headers)
             request.referer?.takeIf { it.isNotBlank() }?.let { put("Referer", it) }
@@ -148,7 +182,7 @@ object ExternalPlayerLauncher {
         }
 
         return when (player.kind) {
-            DesktopPlayerKind.Mpv -> buildMpvArgs(player.executablePath, request, mergedHeaders)
+            DesktopPlayerKind.Mpv -> buildMpvArgs(player.executablePath, request, mergedHeaders, ipcServerPath)
             DesktopPlayerKind.Vlc -> buildVlcArgs(player.executablePath, request, mergedHeaders)
             DesktopPlayerKind.PotPlayer -> buildList {
                 add(player.executablePath)
@@ -197,9 +231,11 @@ object ExternalPlayerLauncher {
         exe: String,
         request: PlaybackRequest,
         headers: Map<String, String>,
+        ipcServerPath: String? = null,
     ): List<String> = buildList {
         add(exe)
         add("--force-media-title=${request.title}")
+        if (!ipcServerPath.isNullOrBlank()) add("--input-ipc-server=$ipcServerPath")
         if (request.fullscreen) add("--fullscreen")
         headers["Referer"]?.let { add("--referrer=$it") }
         headers["User-Agent"]?.let { add("--user-agent=$it") }
@@ -210,6 +246,108 @@ object ExternalPlayerLauncher {
         request.subtitleUrl?.takeIf { it.isNotBlank() }?.let { add("--sub-file=$it") }
         if (request.startPositionSeconds > 0) add("--start=${request.startPositionSeconds}")
         add(request.url)
+    }
+
+    fun buildMpvIpcPipePath(sessionId: String): String {
+        val safeId = sessionId.filter { it.isLetterOrDigit() || it == '-' }.ifBlank { "default" }
+        return if (DesktopPaths.currentOs == DesktopOs.Windows) {
+            """\\.\pipe\cloudstream-mpv-$safeId"""
+        } else {
+            File(DesktopPaths.cacheDir, "mpv-ipc-$safeId.sock").absolutePath
+        }
+    }
+
+    fun parseMpvIpcPropertyResponse(jsonLine: String): Double? {
+        val trimmed = jsonLine.trim()
+        if (!trimmed.startsWith("{")) return null
+        val obj = runCatching { ipcJson.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
+        val error = obj["error"]?.jsonPrimitive?.contentOrNull
+        if (error != null && error != "success") return null
+        return obj["data"]?.jsonPrimitive?.doubleOrNull
+    }
+
+    private fun startMpvIpcMonitor(
+        process: Process,
+        ipcPath: String,
+        onProgress: ((MpvProgressUpdate) -> Unit)?,
+        onFinished: ((MpvProgressUpdate?) -> Unit)?,
+    ) {
+        val thread = Thread({
+            var lastUpdate: MpvProgressUpdate? = null
+            try {
+                // Give MPV a short window to create its IPC socket/pipe
+                Thread.sleep(1500L)
+                while (process.isAlive) {
+                    val sample = queryMpvIpcOnce(ipcPath)
+                    if (sample != null && sample.positionSeconds > 0L) {
+                        lastUpdate = sample
+                        runCatching { onProgress?.invoke(sample) }
+                    }
+                    Thread.sleep(4000L)
+                }
+            } catch (_: InterruptedException) {
+                // Daemon shutting down
+            } finally {
+                if (DesktopPaths.currentOs != DesktopOs.Windows) {
+                    runCatching { File(ipcPath).delete() }
+                }
+                runCatching { onFinished?.invoke(lastUpdate) }
+            }
+        }, "mpv-ipc-monitor").apply {
+            isDaemon = true
+        }
+        thread.start()
+    }
+
+    private fun queryMpvIpcOnce(ipcPath: String): MpvProgressUpdate? = runCatching {
+        if (DesktopPaths.currentOs == DesktopOs.Windows) {
+            RandomAccessFile(ipcPath, "rw").use { pipe ->
+                val pos = queryPipeLine(pipe, """{"command":["get_property","time-pos"]}""") ?: return@use null
+                val dur = queryPipeLine(pipe, """{"command":["get_property","duration"]}""") ?: 0.0
+                MpvProgressUpdate(pos.toLong().coerceAtLeast(0L), dur.toLong().coerceAtLeast(0L))
+            }
+        } else {
+            val file = File(ipcPath)
+            if (!file.exists()) return@runCatching null
+            SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
+                channel.connect(UnixDomainSocketAddress.of(file.toPath()))
+                val pos = querySocketLine(channel, """{"command":["get_property","time-pos"]}""") ?: return@use null
+                val dur = querySocketLine(channel, """{"command":["get_property","duration"]}""") ?: 0.0
+                MpvProgressUpdate(pos.toLong().coerceAtLeast(0L), dur.toLong().coerceAtLeast(0L))
+            }
+        }
+    }.getOrNull()
+
+    private fun queryPipeLine(pipe: RandomAccessFile, command: String): Double? {
+        pipe.write((command + "\n").toByteArray(Charsets.UTF_8))
+        repeat(4) {
+            val line = pipe.readLine() ?: return null
+            val parsed = parseMpvIpcPropertyResponse(line)
+            if (parsed != null || line.contains("\"error\"")) return parsed
+        }
+        return null
+    }
+
+    private fun querySocketLine(channel: SocketChannel, command: String): Double? {
+        val outBuf = ByteBuffer.wrap((command + "\n").toByteArray(Charsets.UTF_8))
+        while (outBuf.hasRemaining()) channel.write(outBuf)
+        val inBuf = ByteBuffer.allocate(1024)
+        val sb = StringBuilder()
+        repeat(4) {
+            inBuf.clear()
+            val n = channel.read(inBuf)
+            if (n <= 0) return null
+            inBuf.flip()
+            val chunk = Charsets.UTF_8.decode(inBuf).toString()
+            sb.append(chunk)
+            val lines = sb.toString().lines()
+            for (line in lines) {
+                val parsed = parseMpvIpcPropertyResponse(line)
+                if (parsed != null) return parsed
+            }
+            if (sb.contains("\"error\"")) return null
+        }
+        return null
     }
 
     private fun buildVlcArgs(

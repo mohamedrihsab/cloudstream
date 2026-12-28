@@ -150,6 +150,46 @@ class LibraryStore(
         )
     }
 
+    fun markEpisodesWatched(
+        apiName: String,
+        url: String,
+        title: String,
+        type: String,
+        posterUrl: String?,
+        episodeKeys: List<String>,
+        totalEpisodes: Int? = null,
+    ) {
+        if (episodeKeys.isEmpty()) return
+        val id = itemId(apiName, url)
+        val existing = getItem(id)
+        val nextWatched = existing?.watchedEpisodes.orEmpty() + episodeKeys
+        val now = System.currentTimeMillis()
+        val autoStatus = when {
+            existing != null && existing.status != WatchStatus.PlanToWatch -> existing.status
+            else -> WatchStatus.Watching
+        }
+        upsertItem(
+            existing?.copy(
+                watchedEpisodes = nextWatched,
+                totalEpisodes = totalEpisodes ?: existing.totalEpisodes,
+                status = autoStatus,
+                updatedAtMs = now,
+            ) ?: LibraryItem(
+                id = id,
+                title = title,
+                url = url,
+                apiName = apiName,
+                type = type,
+                posterUrl = posterUrl,
+                status = autoStatus,
+                watchedEpisodes = nextWatched,
+                totalEpisodes = totalEpisodes,
+                addedAtMs = now,
+                updatedAtMs = now,
+            )
+        )
+    }
+
     fun removeItem(id: String) {
         mutate { current ->
             current.copy(items = current.items.filterNot { it.id == id })
@@ -178,6 +218,39 @@ class LibraryStore(
                 current.items
             }
             current.copy(history = nextHistory, items = items)
+        }
+    }
+
+    fun updatePlaybackProgress(
+        itemId: String,
+        episodeKey: String?,
+        positionSeconds: Long,
+        durationSeconds: Long,
+    ) {
+        if (positionSeconds <= 0L) return
+        val now = System.currentTimeMillis()
+        val markCompleted = durationSeconds > 0L && positionSeconds >= (durationSeconds * 0.90).toLong()
+        mutate { current ->
+            val updatedHistory = current.history.map { entry ->
+                if (entry.itemId == itemId && entry.episodeKey == episodeKey) {
+                    entry.copy(
+                        positionSeconds = positionSeconds,
+                        durationSeconds = durationSeconds.coerceAtLeast(entry.durationSeconds),
+                        watchedAtMs = now,
+                    )
+                } else entry
+            }
+            val updatedItems = if (markCompleted && episodeKey != null) {
+                current.items.map { item ->
+                    if (item.id == itemId) {
+                        item.copy(
+                            watchedEpisodes = item.watchedEpisodes + episodeKey,
+                            updatedAtMs = now,
+                        )
+                    } else item
+                }
+            } else current.items
+            current.copy(history = updatedHistory, items = updatedItems)
         }
     }
 

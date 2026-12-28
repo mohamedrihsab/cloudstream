@@ -117,6 +117,12 @@ fun DetailScreen(
 
     var activeExtractData by remember { mutableStateOf<Pair<String, String?>?>(null) } // (label, data)
     var showDirectPlayDialog by remember { mutableStateOf(false) }
+    var episodeQuery by remember(url) { mutableStateOf("") }
+    var selectedDub by remember(url) { mutableStateOf<com.lagradost.cloudstream3.DubStatus?>(null) }
+    var showOnlineSubDialog by remember { mutableStateOf(false) }
+    var showBatchDownloadDialog by remember { mutableStateOf(false) }
+    var selectedOnlineSubtitle by remember(url) { mutableStateOf<Pair<String, String>?>(null) }
+    var playingEpisodeContext by remember { mutableStateOf<Pair<Episode?, Long>?>(null) }
     var directPlayTitle by remember { mutableStateOf(initialTitle) }
 
     val clipboard = LocalClipboard.current
@@ -334,14 +340,43 @@ fun DetailScreen(
 
                                     Spacer(Modifier.height(4.dp))
 
+                                    val episodesByDub = remember(res) {
+                                        com.lagradost.cloudstream4.data.DetailPlaybackUtils.extractEpisodesByDub(res)
+                                    }
+                                    val availableDubs = remember(episodesByDub) { episodesByDub.keys.toList() }
+                                    val effectiveDub = selectedDub?.takeIf { it in availableDubs }
+                                        ?: availableDubs.firstOrNull { it == com.lagradost.cloudstream3.DubStatus.Subbed }
+                                        ?: availableDubs.firstOrNull()
+                                    val dubEpisodes = remember(episodesByDub, effectiveDub, episodes) {
+                                        episodesByDub[effectiveDub] ?: episodes
+                                    }
+                                    val historyByEp = remember(librarySnapshot, itemId) {
+                                        librarySnapshot.history.filter { it.itemId == itemId }.associateBy { it.episodeKey }
+                                    }
+                                    val movieResumeSec = historyByEp[null]?.positionSeconds?.takeIf { it > 10L } ?: 0L
+                                    val nextEpisode = remember(dubEpisodes, savedItem) {
+                                        com.lagradost.cloudstream4.data.DetailPlaybackUtils.findNextUnwatchedEpisode(
+                                            dubEpisodes,
+                                            savedItem?.watchedEpisodes.orEmpty(),
+                                        )
+                                    }
+                                    val nextEpKey = nextEpisode?.let { episodeKey(it) }
+                                    val nextEpResumeSec = nextEpKey?.let { historyByEp[it]?.positionSeconds }?.takeIf { it > 10L } ?: 0L
+
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         if (res is MovieLoadResponse) {
+                                            val moviePlayLabel = if (movieResumeSec > 0L) {
+                                                "Resume ${com.lagradost.cloudstream4.data.DetailPlaybackUtils.formatDurationHms(movieResumeSec)} / Links"
+                                            } else {
+                                                "Play / Links"
+                                            }
                                             WhiteButton(
-                                                text = "Play / Links",
+                                                text = moviePlayLabel,
                                                 onClick = {
+                                                    playingEpisodeContext = null to movieResumeSec
                                                     if (provider === registry.builtInTmdb) {
                                                         directPlayTitle = res.name
                                                         showDirectPlayDialog = true
@@ -351,9 +386,31 @@ fun DetailScreen(
                                                 },
                                             )
                                         } else {
-                                            WhiteButton(
+                                            if (nextEpisode != null && nextEpKey != null) {
+                                                val nextBtnLabel = if (nextEpResumeSec > 0L) {
+                                                    "Resume $nextEpKey (${com.lagradost.cloudstream4.data.DetailPlaybackUtils.formatDurationHms(nextEpResumeSec)})"
+                                                } else {
+                                                    "Play $nextEpKey"
+                                                }
+                                                WhiteButton(
+                                                    text = nextBtnLabel,
+                                                    onClick = {
+                                                        val epLabel = "${res.name} - $nextEpKey"
+                                                        playingEpisodeContext = nextEpisode to nextEpResumeSec
+                                                        recordPlayHistory(nextEpisode, null, nextEpResumeSec, 0L)
+                                                        if (provider === registry.builtInTmdb) {
+                                                            directPlayTitle = epLabel
+                                                            showDirectPlayDialog = true
+                                                        } else {
+                                                            activeExtractData = epLabel to nextEpisode.data
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                            BlackButton(
                                                 text = "Play Stream URL",
                                                 onClick = {
+                                                    playingEpisodeContext = null to movieResumeSec
                                                     directPlayTitle = res.name
                                                     showDirectPlayDialog = true
                                                 },
@@ -425,6 +482,11 @@ fun DetailScreen(
                                             },
                                         )
 
+                                        BlackButton(
+                                            text = if (selectedOnlineSubtitle != null) "Sub: Ready" else "Find Subtitles",
+                                            onClick = { showOnlineSubDialog = true },
+                                        )
+
                                         res.trailers.firstOrNull()?.let { trailer ->
                                             BlackButton(
                                                 text = "Watch Trailer",
@@ -440,34 +502,46 @@ fun DetailScreen(
                         }
                     }
 
-                    if (episodes.isNotEmpty()) {
+                    val episodesByDub = com.lagradost.cloudstream4.data.DetailPlaybackUtils.extractEpisodesByDub(res)
+                    val availableDubs = episodesByDub.keys.toList()
+                    val effectiveDub = selectedDub?.takeIf { it in availableDubs }
+                        ?: availableDubs.firstOrNull { it == com.lagradost.cloudstream3.DubStatus.Subbed }
+                        ?: availableDubs.firstOrNull()
+                    val dubEpisodes = episodesByDub[effectiveDub] ?: episodes
+                    val dubSeasons = dubEpisodes.mapNotNull { it.season }.distinct().sorted()
+                    val effectiveSeason = selectedSeason?.takeIf { it in dubSeasons } ?: dubSeasons.firstOrNull()
+                    val filteredEpisodes = com.lagradost.cloudstream4.data.DetailPlaybackUtils.filterEpisodes(
+                        dubEpisodes,
+                        effectiveSeason,
+                        episodeQuery,
+                    )
+                    val historyByEp = librarySnapshot.history.filter { it.itemId == itemId }.associateBy { it.episodeKey }
+
+                    if (dubEpisodes.isNotEmpty()) {
                         item(key = "episodes-header") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = "Episodes (${episodes.size})",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                )
-                                if (seasons.size > 1) {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(seasons, key = { it }) { seasonNum ->
-                                            WhiteFilterChip(
-                                                selected = selectedSeason == seasonNum,
-                                                label = "Season $seasonNum",
-                                                onClick = { selectedSeason = seasonNum },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            DetailEpisodesControls(
+                                totalCount = dubEpisodes.size,
+                                filteredCount = filteredEpisodes.size,
+                                availableDubs = availableDubs,
+                                selectedDub = effectiveDub,
+                                seasons = dubSeasons,
+                                selectedSeason = effectiveSeason,
+                                episodeQuery = episodeQuery,
+                                onSelectDub = { selectedDub = it },
+                                onSelectSeason = { selectedSeason = it },
+                                onQueryChange = { episodeQuery = it },
+                                onOpenBatchDownload = { showBatchDownloadDialog = true },
+                            )
                         }
 
-                        items(visibleEpisodes, key = { "${it.season ?: 0}_${it.episode ?: 0}_${it.data.hashCode()}" }) { ep ->
+                        items(filteredEpisodes, key = { "${it.season ?: 0}_${it.episode ?: 0}_${it.data.hashCode()}" }) { ep ->
                             val epKey = episodeKey(ep)
+                            val epResumeSec = historyByEp[epKey]?.positionSeconds?.takeIf { it > 10L } ?: 0L
                             DetailEpisodeRow(
                                 ep = ep,
+                                epKey = epKey,
                                 isWatched = savedItem?.watchedEpisodes?.contains(epKey) == true,
+                                resumeSeconds = epResumeSec,
                                 onToggleWatched = {
                                     libraryStore.toggleEpisodeWatched(
                                         apiName = apiName,
@@ -476,12 +550,26 @@ fun DetailScreen(
                                         type = res.type.name,
                                         posterUrl = res.posterUrl,
                                         episodeKey = epKey,
-                                        totalEpisodes = episodes.size,
+                                        totalEpisodes = dubEpisodes.size,
                                     )
+                                },
+                                onMarkWatchedBelow = {
+                                    val keys = com.lagradost.cloudstream4.data.DetailPlaybackUtils.episodeKeysUpTo(dubEpisodes, ep)
+                                    libraryStore.markEpisodesWatched(
+                                        apiName = apiName,
+                                        url = url,
+                                        title = res.name,
+                                        type = res.type.name,
+                                        posterUrl = res.posterUrl,
+                                        episodeKeys = keys,
+                                        totalEpisodes = dubEpisodes.size,
+                                    )
+                                    onNotify("Marked ${keys.size} episode(s) watched up to $epKey")
                                 },
                                 onPlay = {
                                     val epLabel = "${res.name} - $epKey"
-                                    recordPlayHistory(ep, null)
+                                    playingEpisodeContext = ep to epResumeSec
+                                    recordPlayHistory(ep, null, epResumeSec, 0L)
                                     if (provider === registry.builtInTmdb) {
                                         directPlayTitle = epLabel
                                         showDirectPlayDialog = true
@@ -527,10 +615,28 @@ fun DetailScreen(
             initialTitle = directPlayTitle,
             onDismiss = { showDirectPlayDialog = false },
             onPlay = { request ->
-                recordPlayHistory(null, request.url)
-                ExternalPlayerLauncher.launch(request, desktopPrefs)
-                    .onSuccess { onNotify(it) }
-                    .onFailure { onNotify("Playback error: ${it.message}") }
+                val ep = playingEpisodeContext?.first
+                val resumeSec = if (request.startPositionSeconds > 0L) request.startPositionSeconds else (playingEpisodeContext?.second ?: 0L)
+                val mergedReq = request.copy(
+                    subtitleUrl = request.subtitleUrl?.takeIf { it.isNotBlank() } ?: selectedOnlineSubtitle?.first,
+                    startPositionSeconds = resumeSec,
+                )
+                recordPlayHistory(ep, mergedReq.url, resumeSec, 0L)
+                launchDesktopPlayerWithTracking(
+                    request = mergedReq,
+                    desktopPrefs = desktopPrefs,
+                    libraryStore = libraryStore,
+                    tasteStore = tasteStore,
+                    itemId = itemId,
+                    episodeKey = ep?.let(::episodeKey),
+                    title = loadResponse?.name ?: initialTitle,
+                    url = url,
+                    apiName = apiName,
+                    typeName = loadResponse?.type?.name ?: "Movie",
+                    language = provider.lang,
+                    posterUrl = loadResponse?.posterUrl ?: initialPosterUrl,
+                    onNotify = onNotify,
+                )
             },
             onDownload = { title, streamUrl, headers ->
                 downloadManager.enqueue(title = title, url = streamUrl, headers = headers)
@@ -544,12 +650,33 @@ fun DetailScreen(
             title = label,
             provider = provider,
             data = data.orEmpty(),
+            onlineSubLabel = selectedOnlineSubtitle?.second,
+            onlineSubPath = selectedOnlineSubtitle?.first,
+            defaultStartPositionSeconds = playingEpisodeContext?.second ?: 0L,
+            onOpenOnlineSubtitles = { showOnlineSubDialog = true },
+            onClearOnlineSubtitle = { selectedOnlineSubtitle = null },
             onDismiss = { activeExtractData = null },
             onPlay = { req ->
-                recordPlayHistory(null, req.url)
-                ExternalPlayerLauncher.launch(req, desktopPrefs)
-                    .onSuccess { onNotify(it) }
-                    .onFailure { onNotify("Playback error: ${it.message}") }
+                val ep = playingEpisodeContext?.first
+                val mergedReq = req.copy(
+                    startPositionSeconds = if (req.startPositionSeconds > 0L) req.startPositionSeconds else (playingEpisodeContext?.second ?: 0L),
+                )
+                recordPlayHistory(ep, mergedReq.url, mergedReq.startPositionSeconds, 0L)
+                launchDesktopPlayerWithTracking(
+                    request = mergedReq,
+                    desktopPrefs = desktopPrefs,
+                    libraryStore = libraryStore,
+                    tasteStore = tasteStore,
+                    itemId = itemId,
+                    episodeKey = ep?.let(::episodeKey),
+                    title = loadResponse?.name ?: initialTitle,
+                    url = url,
+                    apiName = apiName,
+                    typeName = loadResponse?.type?.name ?: "Movie",
+                    language = provider.lang,
+                    posterUrl = loadResponse?.posterUrl ?: initialPosterUrl,
+                    onNotify = onNotify,
+                )
             },
             onDownload = { title, streamUrl, headers ->
                 downloadManager.enqueue(title = title, url = streamUrl, headers = headers)
@@ -563,6 +690,47 @@ fun DetailScreen(
             },
         )
     }
+
+    if (showOnlineSubDialog) {
+        val targetEp = playingEpisodeContext?.first ?: episodes.firstOrNull()
+        val isSeries = loadResponse is TvSeriesLoadResponse || loadResponse is AnimeLoadResponse || episodes.isNotEmpty()
+        OnlineSubtitlesDialog(
+            initialTitle = loadResponse?.name ?: initialTitle,
+            isSeries = isSeries,
+            season = targetEp?.season,
+            episode = targetEp?.episode,
+            year = loadResponse?.year,
+            imdbHint = url,
+            onSelectedSubtitlePath = { path, lbl -> selectedOnlineSubtitle = path to lbl },
+            onDismiss = { showOnlineSubDialog = false },
+            onNotify = onNotify,
+        )
+    }
+
+    if (showBatchDownloadDialog) {
+        val episodesByDub = com.lagradost.cloudstream4.data.DetailPlaybackUtils.extractEpisodesByDub(loadResponse)
+        val availableDubs = episodesByDub.keys.toList()
+        val effectiveDub = selectedDub?.takeIf { it in availableDubs }
+            ?: availableDubs.firstOrNull { it == com.lagradost.cloudstream3.DubStatus.Subbed }
+            ?: availableDubs.firstOrNull()
+        val dubEpisodes = episodesByDub[effectiveDub] ?: episodes
+        val dubSeasons = dubEpisodes.mapNotNull { it.season }.distinct().sorted()
+        val effectiveSeason = selectedSeason?.takeIf { it in dubSeasons } ?: dubSeasons.firstOrNull()
+        val targetEpisodes = com.lagradost.cloudstream4.data.DetailPlaybackUtils.filterEpisodes(
+            dubEpisodes,
+            effectiveSeason,
+            episodeQuery,
+        )
+        BatchDownloadDialog(
+            seriesTitle = loadResponse?.name ?: initialTitle,
+            provider = provider,
+            episodes = targetEpisodes,
+            watchedKeys = savedItem?.watchedEpisodes.orEmpty(),
+            downloadManager = downloadManager,
+            onDismiss = { showBatchDownloadDialog = false },
+            onNotify = onNotify,
+        )
+    }
 }
 
 @Composable
@@ -570,6 +738,11 @@ private fun ExtractLinksDialog(
     title: String,
     provider: com.lagradost.cloudstream3.MainAPI,
     data: String,
+    onlineSubLabel: String?,
+    onlineSubPath: String?,
+    defaultStartPositionSeconds: Long,
+    onOpenOnlineSubtitles: () -> Unit,
+    onClearOnlineSubtitle: () -> Unit,
     onDismiss: () -> Unit,
     onPlay: (PlaybackRequest) -> Unit,
     onDownload: (title: String, url: String, headers: Map<String, String>) -> Unit,
@@ -577,25 +750,34 @@ private fun ExtractLinksDialog(
 ) {
     val links = remember { mutableStateListOf<ExtractorLink>() }
     val subtitles = remember { mutableStateListOf<SubtitleFile>() }
+    var selectedExtractedSubUrl by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(provider, data) {
         loading = true
         error = null
+        val collectedLinks = mutableListOf<ExtractorLink>()
         val res = withContext(Dispatchers.IO) {
             runCatching {
                 provider.loadLinks(
                     data = data,
                     isCasting = false,
                     subtitleCallback = { sub -> subtitles += sub },
-                    callback = { link -> links += link },
+                    callback = { link -> collectedLinks += link },
                 )
             }
+        }
+        links.clear()
+        links.addAll(com.lagradost.cloudstream4.data.DetailPlaybackUtils.sortLinksByQuality(collectedLinks))
+        if (selectedExtractedSubUrl == null) {
+            selectedExtractedSubUrl = subtitles.firstOrNull()?.url
         }
         loading = false
         res.onFailure { t -> error = t.message ?: "Failed to extract links" }
     }
+
+    val effectiveSubUrl = onlineSubPath ?: selectedExtractedSubUrl
 
     AlertDialog(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -630,7 +812,8 @@ private fun ExtractLinksDialog(
                         title = title,
                         referer = link.referer.takeIf { it.isNotBlank() },
                         headers = link.headers,
-                        subtitleUrl = subtitles.firstOrNull()?.url,
+                        subtitleUrl = effectiveSubUrl,
+                        startPositionSeconds = defaultStartPositionSeconds,
                     )
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -680,12 +863,39 @@ private fun ExtractLinksDialog(
                         }
                     }
                 }
-                if (subtitles.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     Text(
-                        text = "${subtitles.size} subtitle track(s) found",
+                        text = when {
+                            onlineSubLabel != null -> "Sub: $onlineSubLabel"
+                            subtitles.isNotEmpty() -> "${subtitles.size} provider subtitle(s)"
+                            else -> "No subtitle selected"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (onlineSubPath != null) {
+                        BlackButton(text = "Clear Sub", onClick = onClearOnlineSubtitle)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    BlackButton(text = "Find Online...", onClick = onOpenOnlineSubtitles)
+                }
+                if (subtitles.size > 1 && onlineSubPath == null) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(subtitles, key = { it.url }) { sub ->
+                            WhiteFilterChip(
+                                selected = selectedExtractedSubUrl == sub.url,
+                                label = sub.lang,
+                                onClick = { selectedExtractedSubUrl = sub.url },
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -707,8 +917,11 @@ private fun extractEpisodes(loadResponse: LoadResponse?): List<Episode> = when (
 @Composable
 private fun DetailEpisodeRow(
     ep: Episode,
+    epKey: String,
     isWatched: Boolean,
+    resumeSeconds: Long,
     onToggleWatched: () -> Unit,
+    onMarkWatchedBelow: () -> Unit,
     onPlay: () -> Unit,
 ) {
     Surface(
@@ -720,7 +933,7 @@ private fun DetailEpisodeRow(
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Checkbox(checked = isWatched, onCheckedChange = { onToggleWatched() })
             if (!ep.posterUrl.isNullOrBlank()) {
@@ -736,17 +949,30 @@ private fun DetailEpisodeRow(
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = buildString {
-                        append("Episode ${ep.episode ?: "?"}")
-                        if (!ep.name.isNullOrBlank()) append(": ${ep.name}")
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = buildString {
+                            append("Episode ${ep.episode ?: "?"}")
+                            if (!ep.name.isNullOrBlank()) append(": ${ep.name}")
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (resumeSeconds > 0L) {
+                        StatusPill(
+                            text = "Resume ${com.lagradost.cloudstream4.data.DetailPlaybackUtils.formatDurationHms(resumeSeconds)}",
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 ep.description?.takeIf { it.isNotBlank() }?.let { desc ->
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -758,7 +984,11 @@ private fun DetailEpisodeRow(
                     )
                 }
             }
-            WhiteButton(text = "Play", onClick = onPlay)
+            BlackButton(text = "<= $epKey", onClick = onMarkWatchedBelow)
+            WhiteButton(
+                text = if (resumeSeconds > 0L) "Resume" else "Play",
+                onClick = onPlay,
+            )
         }
     }
 }

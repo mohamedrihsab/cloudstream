@@ -443,6 +443,8 @@ fun SectionCarousel(
     showTitle: Boolean,
     showRating: Boolean,
     onItemClick: (SearchResponse) -> Unit,
+    onLoadMore: (() -> Unit)? = null,
+    isLoadingMore: Boolean = false,
 ) {
     if (items.isEmpty()) return
     val listState = rememberLazyListState()
@@ -460,27 +462,47 @@ fun SectionCarousel(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space1)) {
-                SmallIconActionButton(
-                    icon = Res.drawable.ic_chevron_left,
-                    contentDescription = "Scroll $title left",
-                    onClick = {
-                        scope.launch {
-                            val target = (listState.firstVisibleItemIndex - 3).coerceAtLeast(0)
-                            listState.animateScrollToItem(target)
-                        }
-                    },
-                )
-                SmallIconActionButton(
-                    icon = Res.drawable.ic_chevron_right,
-                    contentDescription = "Scroll $title right",
-                    onClick = {
-                        scope.launch {
-                            val target = (listState.firstVisibleItemIndex + 3).coerceAtMost((items.size - 1).coerceAtLeast(0))
-                            listState.animateScrollToItem(target)
-                        }
-                    },
-                )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onLoadMore != null) {
+                    Text(
+                        text = if (isLoadingMore) "Loading..." else "Load More",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isLoadingMore) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(
+                                enabled = !isLoadingMore,
+                                role = androidx.compose.ui.semantics.Role.Button,
+                                onClick = onLoadMore,
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space1)) {
+                    SmallIconActionButton(
+                        icon = Res.drawable.ic_chevron_left,
+                        contentDescription = "Scroll $title left",
+                        onClick = {
+                            scope.launch {
+                                val target = (listState.firstVisibleItemIndex - 3).coerceAtLeast(0)
+                                listState.animateScrollToItem(target)
+                            }
+                        },
+                    )
+                    SmallIconActionButton(
+                        icon = Res.drawable.ic_chevron_right,
+                        contentDescription = "Scroll $title right",
+                        onClick = {
+                            scope.launch {
+                                val target = (listState.firstVisibleItemIndex + 3).coerceAtMost((items.size - 1).coerceAtLeast(0))
+                                listState.animateScrollToItem(target)
+                            }
+                        },
+                    )
+                }
             }
         }
 
