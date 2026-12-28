@@ -72,7 +72,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "CloudStream"
-            packageVersion = "4.9.4"
+            packageVersion = "4.9.5"
             description = "CloudStream Desktop - Cross-platform media discovery and streaming client"
             vendor = "CloudStream"
             copyright = "Copyright (C) CloudStream (GPL-3.0)"
@@ -111,8 +111,8 @@ compose.desktop {
                 perUserInstall = true
                 shortcut = true
                 upgradeUuid = "7e41a2b9-9f56-4d8a-8c34-6b8e0d12a4f5"
-                exePackageVersion = "4.9.4"
-                msiPackageVersion = "4.9.4"
+                exePackageVersion = "4.9.5"
+                msiPackageVersion = "4.9.5"
             }
             linux {
                 iconFile.set(iconsRoot.resolve("icon-linux.png"))

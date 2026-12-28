@@ -169,6 +169,8 @@ fun CloudStreamDesktopApp(
     val reduceMotion = LocalReduceMotion.current
     val compactSidebar by desktopPrefs.compactSidebar.changes()
         .collectAsState(initial = desktopPrefs.compactSidebar.get())
+    val privateMode by desktopPrefs.privateMode.changes()
+        .collectAsState(initial = desktopPrefs.privateMode.get())
     val downloadTasks by downloadManager.tasks.collectAsState()
     val activeDownloadCount = remember(downloadTasks) {
         downloadTasks.count { it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Queued }
@@ -196,21 +198,33 @@ fun CloudStreamDesktopApp(
         desktopPrefs.compactSidebar.set(!compactSidebar)
     }
 
+    fun togglePrivateMode() {
+        val next = !privateMode
+        desktopPrefs.privateMode.set(next)
+        notify(
+            if (next) "Private Mode ON — searches, history & taste learning paused"
+            else "Private Mode OFF — normal tracking resumed"
+        )
+    }
+
     if (showCommandPalette) {
         val actions = remember(
             compactSidebar,
             reduceMotion,
+            privateMode,
             themeMode,
         ) {
             buildCommandPaletteActions(
                 compactSidebar = compactSidebar,
                 reduceMotion = reduceMotion,
+                privateMode = privateMode,
                 onSelectTab = ::selectTab,
                 onRefreshHome = {
                     homeRefreshSignal++
                     selectTab(DesktopRoute.TopLevel.Home)
                 },
                 onToggleCompactSidebar = ::toggleCompactSidebar,
+                onTogglePrivateMode = ::togglePrivateMode,
                 onToggleReduceMotion = {
                     desktopPrefs.reduceMotion.set(!reduceMotion)
                     notify(if (!reduceMotion) "Reduce motion enabled" else "Animations enabled")
@@ -261,10 +275,12 @@ fun CloudStreamDesktopApp(
                 activeTab = activeTab,
                 hasDetailOpen = detailStack.isNotEmpty(),
                 compact = compactSidebar,
+                privateMode = privateMode,
                 reduceMotion = reduceMotion,
                 activeDownloadCount = activeDownloadCount,
                 onSelectTab = ::selectTab,
                 onToggleCompact = ::toggleCompactSidebar,
+                onTogglePrivateMode = ::togglePrivateMode,
                 onOpenCommandPalette = { showCommandPalette = true },
             )
 
@@ -501,9 +517,11 @@ private fun desktopTransitionSpec(
 private fun buildCommandPaletteActions(
     compactSidebar: Boolean,
     reduceMotion: Boolean,
+    privateMode: Boolean,
     onSelectTab: (DesktopRoute.TopLevel) -> Unit,
     onRefreshHome: () -> Unit,
     onToggleCompactSidebar: () -> Unit,
+    onTogglePrivateMode: () -> Unit,
     onToggleReduceMotion: () -> Unit,
     onSelectTheme: (CloudStreamThemeMode) -> Unit,
     onOpenSetup: () -> Unit,
@@ -534,6 +552,12 @@ private fun buildCommandPaletteActions(
             subtitle = "Reload active provider feed sections",
             shortcut = "Ctrl+R",
             onExecute = onRefreshHome,
+        ),
+        CommandAction(
+            id = "toggle-private-mode",
+            title = if (privateMode) "Disable Private Mode" else "Enable Private Mode",
+            subtitle = "Pause saving searches, watch history & local taste learning",
+            onExecute = onTogglePrivateMode,
         ),
         CommandAction(
             id = "toggle-sidebar",
@@ -573,10 +597,12 @@ private fun SidebarNav(
     activeTab: DesktopRoute.TopLevel,
     hasDetailOpen: Boolean,
     compact: Boolean,
+    privateMode: Boolean,
     reduceMotion: Boolean,
     activeDownloadCount: Int,
     onSelectTab: (DesktopRoute.TopLevel) -> Unit,
     onToggleCompact: () -> Unit,
+    onTogglePrivateMode: () -> Unit,
     onOpenCommandPalette: () -> Unit,
 ) {
     val sidebarWidth by animateDpAsState(
@@ -689,6 +715,41 @@ private fun SidebarNav(
             }
 
             Spacer(Modifier.weight(1f))
+
+            if (!compact) {
+                Surface(
+                    color = if (privateMode) Color(0xFF7C3AED).copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(DesktopTokens.RadiusControl),
+                    border = BorderStroke(
+                        1.dp,
+                        if (privateMode) Color(0xFFA78BFA).copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(role = Role.Button, onClick = onTogglePrivateMode),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (privateMode) "Private Mode: ON" else "Private Mode",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (privateMode) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (privateMode) Color(0xFFDDD6FE) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = if (privateMode) "Pause" else "Off",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (privateMode) Color(0xFFC4B5FD) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(DesktopTokens.Space1))
+            }
 
             if (!compact) {
                 Surface(

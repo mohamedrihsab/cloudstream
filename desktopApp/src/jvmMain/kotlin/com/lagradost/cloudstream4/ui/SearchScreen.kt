@@ -180,8 +180,11 @@ fun SearchScreen(
         uiState.activeJob?.cancel()
         uiState.query = trimmed
         uiState.submittedQuery = trimmed
-        if (!incognito) {
+        if (!incognito && !desktopPrefs.privateMode.get()) {
             libraryStore.addSearchQuery(trimmed)
+            if (!desktopPrefs.pauseTasteLearning.get()) {
+                tasteStore?.recordSearch(trimmed)
+            }
         }
         val targets = visibleProviders.filter { activeSelection.isEmpty() || it.name in activeSelection }
         uiState.activeJob = searchScope.launch {
@@ -351,7 +354,7 @@ fun SearchScreen(
             },
             onSearchOnlyProvider = { name -> executeSearch(uiState.submittedQuery, providerOverride = setOf(name)) },
             onOpenDetail = { apiName, itemUrl, title, posterUrl ->
-                if (!incognito && !desktopPrefs.pauseTasteLearning.get() && uiState.submittedQuery.isNotBlank()) {
+                if (!incognito && !desktopPrefs.privateMode.get() && !desktopPrefs.pauseTasteLearning.get() && uiState.submittedQuery.isNotBlank()) {
                     tasteStore?.recordSearchClick(uiState.submittedQuery, "$apiName::$itemUrl", title)
                 }
                 onOpenDetail(apiName, itemUrl, title, posterUrl)

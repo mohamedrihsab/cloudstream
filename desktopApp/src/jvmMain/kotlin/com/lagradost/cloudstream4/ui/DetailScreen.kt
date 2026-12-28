@@ -129,6 +129,7 @@ fun DetailScreen(
     var selectedDub by remember(url) { mutableStateOf<com.lagradost.cloudstream3.DubStatus?>(null) }
     var showOnlineSubDialog by remember { mutableStateOf(false) }
     var showBatchDownloadDialog by remember { mutableStateOf(false) }
+    var showTrailerDialog by remember { mutableStateOf(false) }
     var selectedOnlineSubtitle by remember(url) { mutableStateOf<Pair<String, String>?>(null) }
     var playingEpisodeContext by remember { mutableStateOf<Pair<Episode?, Long>?>(null) }
     var directPlayTitle by remember { mutableStateOf(initialTitle) }
@@ -154,7 +155,7 @@ fun DetailScreen(
                     url = url,
                     language = provider.lang,
                     response = res,
-                    paused = desktopPrefs.pauseTasteLearning.get(),
+                    paused = desktopPrefs.pauseTasteLearning.get() || desktopPrefs.privateMode.get(),
                 )
                 val firstSeason = when (res) {
                     is TvSeriesLoadResponse -> res.episodes.mapNotNull { it.season }.distinct().sorted().firstOrNull()
@@ -179,6 +180,7 @@ fun DetailScreen(
     fun episodeKey(ep: Episode): String = "S${ep.season ?: 0}E${ep.episode ?: 0}"
 
     fun recordPlayHistory(ep: Episode?, streamUrl: String?, positionSec: Long = 0L, durationSec: Long = 0L) {
+        if (desktopPrefs.privateMode.get()) return
         val res = loadResponse
         val title = res?.name ?: initialTitle
         val typeName = res?.type?.name ?: "Movie"
@@ -473,10 +475,11 @@ fun DetailScreen(
                                             }
                                         }
 
-                                        SmallIconActionButton(
-                                            icon = if (savedItem?.isFavorite == true) Res.drawable.ic_bookmark else Res.drawable.ic_bookmark_border,
-                                            contentDescription = "Toggle favorite",
+                                        WhiteFilterChip(
+                                            selected = savedItem?.isFavorite == true,
+                                            label = if (savedItem?.isFavorite == true) "Favorited" else "Favorite",
                                             onClick = {
+                                                val wasFav = savedItem?.isFavorite == true
                                                 libraryStore.toggleFavorite(
                                                     apiName = apiName,
                                                     url = url,
@@ -486,7 +489,7 @@ fun DetailScreen(
                                                     year = res.year,
                                                     score = res.score?.toDouble(10),
                                                 )
-                                                onNotify(if (savedItem?.isFavorite == true) "Removed favorite" else "Added to favorites")
+                                                onNotify(if (wasFav) "Removed from favorites" else "Added to favorites")
                                             },
                                         )
 
@@ -495,13 +498,10 @@ fun DetailScreen(
                                             onClick = { showOnlineSubDialog = true },
                                         )
 
-                                        res.trailers.firstOrNull()?.let { trailer ->
+                                        if (res.trailers.isNotEmpty()) {
                                             BlackButton(
                                                 text = "Watch Trailer",
-                                                onClick = {
-                                                    DesktopPaths.openUrl(trailer.extractorUrl)
-                                                    onNotify("Opening trailer in browser")
-                                                },
+                                                onClick = { showTrailerDialog = true },
                                             )
                                         }
                                     }
@@ -766,6 +766,20 @@ fun DetailScreen(
             onDismiss = { showOnlineSubDialog = false },
             onNotify = onNotify,
         )
+    }
+
+    if (showTrailerDialog) {
+        val trailers = loadResponse?.trailers.orEmpty()
+        if (trailers.isNotEmpty()) {
+            TrailerPlayerDialog(
+                title = loadResponse?.name ?: initialTitle,
+                trailers = trailers,
+                onDismiss = { showTrailerDialog = false },
+                onNotify = onNotify,
+            )
+        } else {
+            showTrailerDialog = false
+        }
     }
 
     if (showBatchDownloadDialog) {
