@@ -1,12 +1,27 @@
-# CloudStream
+# CloudStream (Unofficial Fork)
 
-**⚠️ Warning: By default, this app doesn't provide any video sources; you have to install extensions to add functionality to the app.**
+> **Unofficial Fork Notice:** This repository (`mohamedrihsab/cloudstream`) is an **unofficial fork** of [recloudstream/cloudstream](https://github.com/recloudstream/cloudstream), maintained by [mohamedrihsab](https://github.com/mohamedrihsab). It is **not** affiliated with, maintained by, or endorsed by the official CloudStream team.
+>
+> This fork includes an **early-stage native Windows Desktop app** (`:desktopApp`) built with Compose Multiplatform (JVM).
+
+**Warning: By default, this app does not provide any video sources; you have to install extensions or add repositories to add functionality to the app.**
+
+### Downloads
+
+| Platform | Package | Status |
+| --- | --- | --- |
+| **Windows (x64)** | [CloudStream-4.9.1.exe](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.1/CloudStream-4.9.1.exe) (Installer) | Early Stage (Pre-release) |
+| **Windows (x64)** | [CloudStream-windows-x64-portable.zip](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.1/CloudStream-windows-x64-portable.zip) (Portable) | Early Stage (Pre-release) |
+| **Windows (x64)** | [CloudStream-4.9.1.msi](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.1/CloudStream-4.9.1.msi) (MSI Installer) | Early Stage (Pre-release) |
+| **Android (Upstream)** | [app-prerelease-release.apk](https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk) | Official upstream release |
+
 <p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src=".github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width=430/></a></p>
 
 [![Discord](https://invidget.switchblade.xyz/5Hus6fM)](https://discord.gg/5Hus6fM)
 
 
 ## Table of Contents: 
++ [Windows Desktop App (Early Stage)](#windows-desktop)
 + [About Us:](#about_us)
 + [Installation Steps:](#install_rules)
 + [Contributing:](#contributing)
@@ -17,6 +32,42 @@
 + [Language Support:](#languages)
 + [Further Sources](#contact_and_sources)
 
+
+<a id="windows-desktop"></a>
+
+## Windows Desktop App (Early Stage)
+
+This unofficial fork adds a native Windows desktop client located in [`desktopApp/`](desktopApp) built with **Compose Multiplatform (JVM)** and packaged with a bundled runtime (no separate Java install required).
+
+### Current Features
+- **First-run setup wizard:** Configure theme/accent color, preferred media types (including optional NSFW 18+ toggle), video player, download folder, and search timeout on launch.
+- **Extension & repository support:** Add CloudStream repositories (`repo.json` / `cloudstreamrepo://`) or import local `.jar`/`.cs3` plugins. Android `.cs3` plugins are automatically translated to JVM bytecode using `dex2jar` (plugins requiring WebView or native Android libraries may not load).
+- **Fast, categorized search:** Streams results incrementally as each provider responds with configurable per-provider timeouts, bounded concurrency, collapsible provider sections, and a **By Provider / All Grid** view toggle.
+- **Desktop provider navigation:** Searchable provider picker dialog (single-select on Home, multi-select on Search) plus horizontal mouse-wheel scrolling and scrollbars for large provider lists.
+- **NSFW (18+) options:** Disabled by default; toggle in the setup wizard or **Settings > Content & NSFW Filters** with an 18+ confirmation dialog to show/hide adult extensions and results.
+- **External player & downloads:** Auto-detects MPV, VLC, PotPlayer, MPC-HC, FFplay, or custom executables, plus parallel downloads, playlists/M3U streams, library/history, and JSON backup/restore.
+
+### Known Early-Stage Limitations
+- Unsigned installers (Windows SmartScreen may show a warning on first launch).
+- Some Android-only extensions that rely on WebView or native Android libraries cannot run on desktop JVM.
+- Video playback launches an external player (MPV or VLC recommended) rather than an embedded player.
+
+### Building Locally on Windows
+Requires **JDK 21**:
+```powershell
+# Run unit tests
+.\gradlew.bat :desktopApp:jvmTest
+
+# Build Windows installers (.exe and .msi)
+.\gradlew.bat :desktopApp:packageExe :desktopApp:packageMsi
+
+# Build portable app image
+.\gradlew.bat :desktopApp:createDistributable
+```
+
+All releases for the Windows desktop app are published on the [Releases page](https://github.com/mohamedrihsab/cloudstream/releases).
+
+---
 
 <a id="about_us"></a>
 
