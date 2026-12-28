@@ -183,6 +183,14 @@ fun main() {
                                 primaryColor = primaryColor,
                                 onThemeModeChange = { themeMode = it },
                                 onPrimaryColorChange = { primaryColor = it },
+                                isFullscreen = windowState.placement == WindowPlacement.Fullscreen,
+                                onToggleFullscreen = {
+                                    windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen) {
+                                        WindowPlacement.Floating
+                                    } else {
+                                        WindowPlacement.Fullscreen
+                                    }
+                                },
                                 initialTab = launchTab,
                                 onOpenSetup = { showSetup = true },
                             )

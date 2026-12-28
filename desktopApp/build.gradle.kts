@@ -35,6 +35,9 @@ kotlin {
             implementation("com.google.code.gson:gson:2.11.0")
             implementation(libs.coil.network.ktor3)
             implementation("de.femtopedia.dex2jar:dex-translator:2.4.39")
+            implementation("uk.co.caprica:vlcj:4.8.3")
+            implementation("net.java.dev.jna:jna:5.15.0")
+            implementation("net.java.dev.jna:jna-platform:5.15.0")
             implementation(compose.desktop.currentOs) {
                 // compose.desktop.currentOs imports the wrong material 2, so we exclude it
                 exclude(group = "org.jetbrains.compose.material", module = "material")
@@ -69,7 +72,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "CloudStream"
-            packageVersion = "4.9.2"
+            packageVersion = "4.9.3"
             description = "CloudStream Desktop - Cross-platform media discovery and streaming client"
             vendor = "CloudStream"
             copyright = "Copyright (C) CloudStream (GPL-3.0)"
@@ -107,8 +110,8 @@ compose.desktop {
                 perUserInstall = true
                 shortcut = true
                 upgradeUuid = "7e41a2b9-9f56-4d8a-8c34-6b8e0d12a4f5"
-                exePackageVersion = "4.9.2"
-                msiPackageVersion = "4.9.2"
+                exePackageVersion = "4.9.3"
+                msiPackageVersion = "4.9.3"
             }
             linux {
                 iconFile.set(iconsRoot.resolve("icon-linux.png"))

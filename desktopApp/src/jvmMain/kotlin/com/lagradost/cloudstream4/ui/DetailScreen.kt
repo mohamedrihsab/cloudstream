@@ -44,11 +44,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.DubStatus
@@ -59,12 +63,14 @@ import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream4.DesktopPaths
+import com.lagradost.cloudstream4.DesktopPlayerKind
 import com.lagradost.cloudstream4.DesktopPreferences
 import com.lagradost.cloudstream4.compose.BlackButton
 import com.lagradost.cloudstream4.compose.WhiteButton
 import com.lagradost.cloudstream4.compose.WhiteFilterChip
 import com.lagradost.cloudstream4.data.DesktopDownloadManager
 import com.lagradost.cloudstream4.data.LibraryStore
+import com.lagradost.cloudstream4.data.StreamMetadataParser
 import com.lagradost.cloudstream4.data.WatchHistoryEntry
 import com.lagradost.cloudstream4.data.WatchStatus
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
@@ -80,6 +86,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.ic_play
 import com.lagradost.cloudstream4.generated.resources.Res as SharedRes
 import com.lagradost.cloudstream4.generated.resources.arrow_back
 import com.lagradost.cloudstream4.player.ExternalPlayerLauncher
+import com.lagradost.cloudstream4.player.InbuiltPlaybackSession
 import com.lagradost.cloudstream4.player.PlaybackRequest
 import com.lagradost.cloudstream4.providers.DesktopProviderRegistry
 import com.lagradost.cloudstream4.setPlainText
@@ -102,6 +109,7 @@ fun DetailScreen(
     tasteStore: com.lagradost.cloudstream4.data.LocalTasteStore? = null,
     onBack: () -> Unit,
     onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
+    onLaunchInbuiltPlayer: (InbuiltPlaybackSession) -> Unit = {},
     onNotify: (String) -> Unit,
 ) {
     val provider = remember(apiName) { registry.findByName(apiName) ?: registry.builtInTmdb }
@@ -650,33 +658,76 @@ fun DetailScreen(
             title = label,
             provider = provider,
             data = data.orEmpty(),
+            desktopPrefs = desktopPrefs,
             onlineSubLabel = selectedOnlineSubtitle?.second,
             onlineSubPath = selectedOnlineSubtitle?.first,
             defaultStartPositionSeconds = playingEpisodeContext?.second ?: 0L,
             onOpenOnlineSubtitles = { showOnlineSubDialog = true },
             onClearOnlineSubtitle = { selectedOnlineSubtitle = null },
             onDismiss = { activeExtractData = null },
-            onPlay = { req ->
+            onPlay = { req, allLinks, selectedIdx, providerSubs, useInbuilt ->
                 val ep = playingEpisodeContext?.first
-                val mergedReq = req.copy(
-                    startPositionSeconds = if (req.startPositionSeconds > 0L) req.startPositionSeconds else (playingEpisodeContext?.second ?: 0L),
-                )
-                recordPlayHistory(ep, mergedReq.url, mergedReq.startPositionSeconds, 0L)
-                launchDesktopPlayerWithTracking(
-                    request = mergedReq,
-                    desktopPrefs = desktopPrefs,
-                    libraryStore = libraryStore,
-                    tasteStore = tasteStore,
-                    itemId = itemId,
-                    episodeKey = ep?.let(::episodeKey),
-                    title = loadResponse?.name ?: initialTitle,
-                    url = url,
-                    apiName = apiName,
-                    typeName = loadResponse?.type?.name ?: "Movie",
-                    language = provider.lang,
-                    posterUrl = loadResponse?.posterUrl ?: initialPosterUrl,
-                    onNotify = onNotify,
-                )
+                val resumeSec = if (req.startPositionSeconds > 0L) req.startPositionSeconds else (playingEpisodeContext?.second ?: 0L)
+                val mergedReq = req.copy(startPositionSeconds = resumeSec)
+                recordPlayHistory(ep, mergedReq.url, resumeSec, 0L)
+                if (useInbuilt) {
+                    val epIdx = if (ep != null) episodes.indexOfFirst { it === ep || it.data == ep.data } else -1
+                    val isSeries = loadResponse is TvSeriesLoadResponse || loadResponse is AnimeLoadResponse || episodes.isNotEmpty()
+                    activeExtractData = null
+                    onLaunchInbuiltPlayer(
+                        InbuiltPlaybackSession(
+                            title = loadResponse?.name ?: initialTitle,
+                            subtitle = ep?.let { "${episodeKey(it)}${it.name?.let { n -> " · $n" }.orEmpty()}" },
+                            itemId = itemId,
+                            detailUrl = url,
+                            apiName = apiName,
+                            typeName = loadResponse?.type?.name ?: "Movie",
+                            language = provider.lang,
+                            posterUrl = loadResponse?.posterUrl ?: initialPosterUrl,
+                            links = allLinks,
+                            initialLinkIndex = selectedIdx.coerceIn(0, (allLinks.size - 1).coerceAtLeast(0)),
+                            providerSubtitles = providerSubs,
+                            initialOnlineSubtitlePath = selectedOnlineSubtitle?.first,
+                            initialOnlineSubtitleLabel = selectedOnlineSubtitle?.second,
+                            startPositionSeconds = resumeSec,
+                            episodes = episodes,
+                            currentEpisodeIndex = epIdx,
+                            isSeries = isSeries,
+                            year = loadResponse?.year,
+                            onExtractEpisodeLinks = { nextEp ->
+                                val nextLinks = mutableListOf<ExtractorLink>()
+                                val nextSubs = mutableListOf<SubtitleFile>()
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        provider.loadLinks(
+                                            data = nextEp.data,
+                                            isCasting = false,
+                                            subtitleCallback = { sub -> nextSubs += sub },
+                                            callback = { l -> nextLinks += l },
+                                        )
+                                    }
+                                }
+                                com.lagradost.cloudstream4.data.DetailPlaybackUtils.sortLinksByQuality(nextLinks) to nextSubs
+                            },
+                        )
+                    )
+                } else {
+                    launchDesktopPlayerWithTracking(
+                        request = mergedReq,
+                        desktopPrefs = desktopPrefs,
+                        libraryStore = libraryStore,
+                        tasteStore = tasteStore,
+                        itemId = itemId,
+                        episodeKey = ep?.let(::episodeKey),
+                        title = loadResponse?.name ?: initialTitle,
+                        url = url,
+                        apiName = apiName,
+                        typeName = loadResponse?.type?.name ?: "Movie",
+                        language = provider.lang,
+                        posterUrl = loadResponse?.posterUrl ?: initialPosterUrl,
+                        onNotify = onNotify,
+                    )
+                }
             },
             onDownload = { title, streamUrl, headers ->
                 downloadManager.enqueue(title = title, url = streamUrl, headers = headers)
@@ -733,18 +784,26 @@ fun DetailScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExtractLinksDialog(
     title: String,
     provider: com.lagradost.cloudstream3.MainAPI,
     data: String,
+    desktopPrefs: DesktopPreferences,
     onlineSubLabel: String?,
     onlineSubPath: String?,
     defaultStartPositionSeconds: Long,
     onOpenOnlineSubtitles: () -> Unit,
     onClearOnlineSubtitle: () -> Unit,
     onDismiss: () -> Unit,
-    onPlay: (PlaybackRequest) -> Unit,
+    onPlay: (
+        request: PlaybackRequest,
+        allLinks: List<ExtractorLink>,
+        selectedIndex: Int,
+        providerSubtitles: List<SubtitleFile>,
+        useInbuilt: Boolean,
+    ) -> Unit,
     onDownload: (title: String, url: String, headers: Map<String, String>) -> Unit,
     onCopy: (text: String, message: String) -> Unit,
 ) {
@@ -753,6 +812,8 @@ private fun ExtractLinksDialog(
     var selectedExtractedSubUrl by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var useInbuilt by remember { mutableStateOf(desktopPrefs.isInbuiltPlayerPreferred()) }
+    var selectedFilter by remember { mutableStateOf("All") }
 
     LaunchedEffect(provider, data) {
         loading = true
@@ -778,15 +839,65 @@ private fun ExtractLinksDialog(
     }
 
     val effectiveSubUrl = onlineSubPath ?: selectedExtractedSubUrl
+    val parsedPairs = remember(links.toList()) {
+        links.mapIndexed { idx, link -> Triple(idx, link, StreamMetadataParser.parse(link)) }
+    }
+    val detectedLanguages = remember(parsedPairs) {
+        parsedPairs.flatMap { it.third.languages }.distinct().take(6)
+    }
+    val filteredPairs = remember(parsedPairs, selectedFilter) {
+        when (selectedFilter) {
+            "All" -> parsedPairs
+            "1080p+" -> parsedPairs.filter { it.second.quality >= 1080 || it.third.qualityLabel.contains("1080") || it.third.qualityLabel.contains("4K") }
+            else -> parsedPairs.filter { selectedFilter in it.third.languages }
+        }
+    }
 
     AlertDialog(
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.widthIn(min = 560.dp, max = 820.dp).fillMaxWidth(0.92f),
         containerColor = MaterialTheme.colorScheme.surface,
         onDismissRequest = onDismiss,
-        title = { Text("Sources for $title", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sources for $title", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (loading) "Scanning ${provider.name}..." else "${links.size} source(s) found",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        WhiteFilterChip(
+                            selected = useInbuilt,
+                            label = "Inbuilt Player",
+                            onClick = {
+                                useInbuilt = true
+                                desktopPrefs.playerKind.set(DesktopPlayerKind.Inbuilt.name)
+                            },
+                        )
+                        WhiteFilterChip(
+                            selected = !useInbuilt,
+                            label = "External Player",
+                            onClick = {
+                                useInbuilt = false
+                                if (desktopPrefs.resolvedPlayerKind() == DesktopPlayerKind.Inbuilt) {
+                                    desktopPrefs.playerKind.set(DesktopPlayerKind.Auto.name)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (loading) {
                     Row(
@@ -806,59 +917,49 @@ private fun ExtractLinksDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                links.forEach { link ->
-                    val req = PlaybackRequest(
-                        url = link.url,
-                        title = title,
-                        referer = link.referer.takeIf { it.isNotBlank() },
-                        headers = link.headers,
-                        subtitleUrl = effectiveSubUrl,
-                        startPositionSeconds = defaultStartPositionSeconds,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${link.source}: ${link.name}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${link.quality}p  ${link.type.name}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFeatureSettings = DesktopTokens.TabularNumerals,
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (links.size > 1) {
+                    val filterOptions = buildList {
+                        add("All")
+                        if (parsedPairs.any { it.second.quality >= 1080 }) add("1080p+")
+                        addAll(detectedLanguages)
+                    }
+                    if (filterOptions.size > 1) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(filterOptions, key = { it }) { opt ->
+                                WhiteFilterChip(
+                                    selected = selectedFilter == opt,
+                                    label = opt,
+                                    onClick = { selectedFilter = opt },
                                 )
                             }
-                            SmallIconActionButton(
-                                icon = Res.drawable.ic_copy,
-                                contentDescription = "Copy mpv command",
-                                onClick = {
+                        }
+                    }
+                }
+                if (filteredPairs.isNotEmpty()) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(filteredPairs, key = { (idx, link, _) -> "${idx}_${link.url}" }) { (idx, link, meta) ->
+                            val req = PlaybackRequest(
+                                url = link.url,
+                                title = title,
+                                referer = link.referer.takeIf { it.isNotBlank() },
+                                headers = link.headers,
+                                subtitleUrl = effectiveSubUrl,
+                                startPositionSeconds = defaultStartPositionSeconds,
+                            )
+                            SourceLinkCard(
+                                link = link,
+                                meta = meta,
+                                onPlay = { onPlay(req, links.toList(), idx, subtitles.toList(), useInbuilt) },
+                                onDownload = { onDownload(title, link.url, link.headers) },
+                                onCopy = {
                                     onCopy(
                                         ExternalPlayerLauncher.buildMpvCommandString(req),
                                         "Copied mpv command"
                                     )
                                 },
-                            )
-                            SmallIconActionButton(
-                                icon = Res.drawable.ic_nav_downloads,
-                                contentDescription = "Download",
-                                onClick = { onDownload(title, link.url, link.headers) },
-                            )
-                            WhiteButton(
-                                text = "Play",
-                                onClick = { onPlay(req) },
                             )
                         }
                     }
@@ -903,6 +1004,104 @@ private fun ExtractLinksDialog(
             BlackButton(text = "Close", onClick = onDismiss)
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SourceLinkCard(
+    link: ExtractorLink,
+    meta: com.lagradost.cloudstream4.data.StreamMetadata,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = link.name.ifBlank { link.source },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SourceBadge(
+                        text = meta.qualityLabel,
+                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    )
+                    if (link.source.isNotBlank()) {
+                        SourceBadge(text = link.source)
+                    }
+                    meta.languages.forEach { lang ->
+                        SourceBadge(
+                            text = lang,
+                            containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+                            contentColor = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                    meta.codecs.forEach { codec ->
+                        SourceBadge(text = codec)
+                    }
+                    SourceBadge(text = meta.container)
+                    meta.sizeHint?.let { size ->
+                        SourceBadge(text = size)
+                    }
+                }
+            }
+            SmallIconActionButton(
+                icon = Res.drawable.ic_copy,
+                contentDescription = "Copy mpv command",
+                onClick = onCopy,
+            )
+            SmallIconActionButton(
+                icon = Res.drawable.ic_nav_downloads,
+                contentDescription = "Download",
+                onClick = onDownload,
+            )
+            WhiteButton(
+                text = "Play",
+                onClick = onPlay,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SourceBadge(
+    text: String,
+    containerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+    contentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFeatureSettings = DesktopTokens.TabularNumerals,
+            ),
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+        )
+    }
 }
 
 private fun extractEpisodes(loadResponse: LoadResponse?): List<Episode> = when (loadResponse) {

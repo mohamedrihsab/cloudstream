@@ -5,12 +5,13 @@ import com.mihon.common.preference.PreferenceStore
 import kotlinx.coroutines.flow.Flow
 
 enum class DesktopPlayerKind(val displayName: String) {
-    Auto("Auto-detect (MPV / VLC / Default)"),
-    Mpv("MPV"),
-    Vlc("VLC Media Player"),
-    PotPlayer("PotPlayer"),
-    MpcHc("MPC-HC"),
-    Ffplay("FFplay"),
+    Inbuilt("Inbuilt Player (Recommended)"),
+    Auto("Auto-detect External (MPV / VLC / Default)"),
+    Mpv("MPV (External)"),
+    Vlc("VLC Media Player (External)"),
+    PotPlayer("PotPlayer (External)"),
+    MpcHc("MPC-HC (External)"),
+    Ffplay("FFplay (External)"),
     Custom("Custom Executable"),
     SystemDefault("System Default"),
 }
@@ -19,13 +20,18 @@ enum class DesktopPlayerKind(val displayName: String) {
  * Desktop-only settings stored inside the same persistent [PreferenceStore] as [AppSettings].
  */
 class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceStore()) {
-    val playerKind: PreferenceData<String> = store.getString("desktop_player_kind", DesktopPlayerKind.Auto.name)
+    val playerKind: PreferenceData<String> = store.getString("desktop_player_kind", DesktopPlayerKind.Inbuilt.name)
     val customPlayerPath: PreferenceData<String> = store.getString("desktop_custom_player_path", "")
     val customPlayerArgs: PreferenceData<String> = store.getString(
         "desktop_custom_player_args",
         "{url}"
     )
     val preferFullscreen: PreferenceData<Boolean> = store.getBoolean("desktop_player_fullscreen", false)
+    val playerPreloadSeconds: PreferenceData<Int> = store.getInt("desktop_player_preload_sec", 20)
+    val playerPreloadNextEpisode: PreferenceData<Boolean> = store.getBoolean("desktop_player_preload_next", true)
+    val playerBrightnessPercent: PreferenceData<Int> = store.getInt("desktop_player_brightness_pct", 100)
+    val playerVolumePercent: PreferenceData<Int> = store.getInt("desktop_player_volume_pct", 100)
+    val playerDefaultSpeed: PreferenceData<String> = store.getString("desktop_player_default_speed", "1.0")
     val rememberWindowBounds: PreferenceData<Boolean> = store.getBoolean("desktop_remember_window", true)
     val defaultProviderName: PreferenceData<String> = store.getString("desktop_default_provider", "")
     val showHeroBanner: PreferenceData<Boolean> = store.getBoolean("desktop_show_hero_banner", true)
@@ -41,7 +47,9 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
     val playerKindChanges: Flow<String> get() = playerKind.changes()
 
     fun resolvedPlayerKind(): DesktopPlayerKind =
-        runCatching { DesktopPlayerKind.valueOf(playerKind.get()) }.getOrDefault(DesktopPlayerKind.Auto)
+        runCatching { DesktopPlayerKind.valueOf(playerKind.get()) }.getOrDefault(DesktopPlayerKind.Inbuilt)
+
+    fun isInbuiltPlayerPreferred(): Boolean = resolvedPlayerKind() == DesktopPlayerKind.Inbuilt
 
     fun resolveVisibleDefaultProvider(visibleNames: List<String>): String? {
         if (visibleNames.isEmpty()) return null
@@ -83,6 +91,7 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
             "desktop_compact_sidebar",
             "desktop_pause_taste_learning",
             "desktop_incognito_search",
+            "desktop_player_preload_next",
             "auto_update_plugins",
             "enable_nsfw_on_providers_key",
             "show_title_key",
@@ -92,12 +101,16 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
         private val knownIntKeys = setOf(
             "desktop_grid_poster_size_dp",
             "desktop_search_timeout_sec",
+            "desktop_player_preload_sec",
+            "desktop_player_brightness_pct",
+            "desktop_player_volume_pct",
             "parallel_downloads_key",
         )
         private val knownStringKeys = setOf(
             "desktop_player_kind",
             "desktop_custom_player_path",
             "desktop_custom_player_args",
+            "desktop_player_default_speed",
             "desktop_default_provider",
             "app_theme_key",
             "primary_color_key",

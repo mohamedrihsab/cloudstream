@@ -437,14 +437,20 @@ private fun SetupPlaybackStep(
                 horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
                 verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
             ) {
-                listOf(DesktopPlayerKind.Auto, DesktopPlayerKind.Mpv, DesktopPlayerKind.Vlc, DesktopPlayerKind.PotPlayer, DesktopPlayerKind.SystemDefault)
-                    .forEach { kind ->
-                        WhiteFilterChip(
-                            selected = playerKind == kind,
-                            label = kind.displayName.substringBefore(" ("),
-                            onClick = { onSelectPlayer(kind) },
-                        )
-                    }
+                listOf(
+                    DesktopPlayerKind.Inbuilt,
+                    DesktopPlayerKind.Auto,
+                    DesktopPlayerKind.Mpv,
+                    DesktopPlayerKind.Vlc,
+                    DesktopPlayerKind.PotPlayer,
+                    DesktopPlayerKind.SystemDefault,
+                ).forEach { kind ->
+                    WhiteFilterChip(
+                        selected = playerKind == kind,
+                        label = kind.displayName.substringBefore(" ("),
+                        onClick = { onSelectPlayer(kind) },
+                    )
+                }
             }
         }
         Row(

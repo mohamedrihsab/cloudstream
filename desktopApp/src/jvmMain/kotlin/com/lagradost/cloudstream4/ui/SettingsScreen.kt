@@ -90,6 +90,8 @@ fun SettingsScreen(
     var customPlayerPath by remember { mutableStateOf(desktopPrefs.customPlayerPath.get()) }
     var customPlayerArgs by remember { mutableStateOf(desktopPrefs.customPlayerArgs.get()) }
     var preferFullscreen by remember { mutableStateOf(desktopPrefs.preferFullscreen.get()) }
+    var playerPreloadSeconds by remember { mutableStateOf(desktopPrefs.playerPreloadSeconds.get().coerceIn(5, 60)) }
+    var playerPreloadNext by remember { mutableStateOf(desktopPrefs.playerPreloadNextEpisode.get()) }
     var showHeroBanner by remember { mutableStateOf(desktopPrefs.showHeroBanner.get()) }
     var showTitle by remember { mutableStateOf(settings.ui.posterShowTitle.get()) }
     var showRating by remember { mutableStateOf(settings.ui.posterShowRating.get()) }
@@ -369,7 +371,53 @@ fun SettingsScreen(
                 }
             }
 
-            item { PreferenceGroupHeader("Playback (External Player)") }
+            item { PreferenceGroupHeader("Playback (Inbuilt & External Player)") }
+            item {
+                SwitchPreferenceWidget(
+                    title = "Use Inbuilt Media Player",
+                    subtitle = if (playerKind == DesktopPlayerKind.Inbuilt) {
+                        "Playing inside CloudStream with built-in subtitle, audio, quality & brightness controls"
+                    } else {
+                        "Currently using external player (${playerKind.displayName})"
+                    },
+                    checked = playerKind == DesktopPlayerKind.Inbuilt,
+                    onCheckedChanged = { enabled ->
+                        val next = if (enabled) DesktopPlayerKind.Inbuilt else DesktopPlayerKind.Auto
+                        playerKind = next
+                        desktopPrefs.playerKind.set(next.name)
+                    },
+                )
+            }
+            item {
+                EditTextPreferenceWidget(
+                    title = "Preload Buffer Ahead (seconds)",
+                    subtitle = "Read-ahead network cache to reduce buffering: ${playerPreloadSeconds}s (5-60s)",
+                    icon = painterResource(Res.drawable.ic_play),
+                    value = playerPreloadSeconds.toString(),
+                    onConfirm = { newVal ->
+                        val parsed = newVal.trim().toIntOrNull()?.coerceIn(5, 60)
+                        if (parsed != null) {
+                            playerPreloadSeconds = parsed
+                            desktopPrefs.playerPreloadSeconds.set(parsed)
+                            true
+                        } else {
+                            onNotify("Enter a number between 5 and 60")
+                            false
+                        }
+                    },
+                )
+            }
+            item {
+                SwitchPreferenceWidget(
+                    title = "Preload Next Episode",
+                    subtitle = "Pre-extract next episode stream links in the background during playback",
+                    checked = playerPreloadNext,
+                    onCheckedChanged = {
+                        playerPreloadNext = it
+                        desktopPrefs.playerPreloadNextEpisode.set(it)
+                    },
+                )
+            }
             item {
                 TextPreferenceWidget(
                     title = "Detected Players",
