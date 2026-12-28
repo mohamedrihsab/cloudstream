@@ -70,6 +70,8 @@ import org.jetbrains.compose.resources.painterResource
 fun ExtensionsScreen(
     viewModel: ExtensionsViewModel2,
     repoManager: DesktopRepositoryManager,
+    settings: com.lagradost.cloudstream4.AppSettings,
+    onOpenSettings: () -> Unit,
     onNotify: (String) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
@@ -77,6 +79,11 @@ fun ExtensionsScreen(
     val loadedPaths by repoManager.loadedPluginPaths.collectAsState()
     val loadedProviderNames by repoManager.loadedProviderNames.collectAsState()
     val loadErrors by repoManager.pluginLoadErrors.collectAsState()
+    val preferredMedia by settings.provider.preferredMedia.changes()
+        .collectAsState(initial = settings.provider.preferredMedia.get())
+    val nsfwEnabled = remember(preferredMedia) {
+        com.lagradost.cloudstream4.providers.ContentFilters.nsfwOrdinalKey in preferredMedia
+    }
     val scope = rememberCoroutineScope()
     var searchText by remember { mutableStateOf("") }
 
@@ -135,12 +142,26 @@ fun ExtensionsScreen(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
         ) {
-            Text(
-                text = "Install plugins from a repository below to add them to Home and Search. Android .cs3 extensions are automatically translated to JVM bytecode using dex2jar; plugins requiring WebView or native Android libraries may not load.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space3),
+            ) {
+                Text(
+                    text = if (nsfwEnabled) {
+                        "Android .cs3 extensions are translated via dex2jar automatically. NSFW (18+) extensions are currently visible."
+                    } else {
+                        "Android .cs3 extensions are translated via dex2jar automatically. NSFW (18+) extensions are hidden."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                BlackButton(
+                    text = if (nsfwEnabled) "Content Settings" else "Enable 18+ in Settings",
+                    onClick = onOpenSettings,
+                )
+            }
         }
 
         Spacer(Modifier.height(12.dp))

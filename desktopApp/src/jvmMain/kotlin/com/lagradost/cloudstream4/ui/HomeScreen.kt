@@ -20,8 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -75,7 +73,15 @@ fun HomeScreen(
     onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
     onNotify: (String) -> Unit,
 ) {
-    val providers by registry.providers.collectAsState()
+    val allProviders by registry.providers.collectAsState()
+    val preferredMedia by settings.provider.preferredMedia.changes()
+        .collectAsState(initial = settings.provider.preferredMedia.get())
+    val nsfwEnabled = remember(preferredMedia) {
+        com.lagradost.cloudstream4.providers.ContentFilters.nsfwOrdinalKey in preferredMedia
+    }
+    val providers = remember(allProviders, nsfwEnabled) {
+        com.lagradost.cloudstream4.providers.ContentFilters.filterVisibleProviders(allProviders, nsfwEnabled)
+    }
     val librarySnapshot by libraryStore.snapshot.collectAsState()
     var selectedProviderName by remember {
         mutableStateOf(
@@ -116,6 +122,20 @@ fun HomeScreen(
         sections.firstOrNull { it.list.isNotEmpty() }?.list?.firstOrNull()
     }
 
+    if (providerMenuOpen) {
+        ProviderPickerDialog(
+            title = "Switch Home Provider",
+            providers = providers,
+            selectedNames = setOf(activeProvider.name),
+            multiSelect = false,
+            onDismiss = { providerMenuOpen = false },
+            onSelectSingle = { name ->
+                selectedProviderName = name
+                desktopPrefs.defaultProviderName.set(name)
+            },
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         PageHeader(
             title = "Home",
@@ -145,30 +165,6 @@ fun HomeScreen(
                                 contentDescription = "Switch provider",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = providerMenuOpen,
-                        onDismissRequest = { providerMenuOpen = false },
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ) {
-                        providers.forEach { entry ->
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
-                                    ) {
-                                        Text(entry.name)
-                                        StatusPill(entry.badge)
-                                    }
-                                },
-                                onClick = {
-                                    selectedProviderName = entry.name
-                                    desktopPrefs.defaultProviderName.set(entry.name)
-                                    providerMenuOpen = false
-                                },
                             )
                         }
                     }

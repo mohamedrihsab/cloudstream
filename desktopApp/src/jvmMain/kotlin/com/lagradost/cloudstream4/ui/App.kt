@@ -107,8 +107,10 @@ fun CloudStreamDesktopApp(
     primaryColor: CloudStreamPrimaryColor,
     onThemeModeChange: (CloudStreamThemeMode) -> Unit,
     onPrimaryColorChange: (CloudStreamPrimaryColor) -> Unit,
+    initialTab: DesktopRoute.TopLevel = DesktopRoute.TopLevel.Home,
+    onOpenSetup: () -> Unit = {},
 ) {
-    var activeTab by remember { mutableStateOf(DesktopRoute.TopLevel.Home) }
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     val detailStack = remember { mutableStateListOf<DesktopRoute.Detail>() }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -221,6 +223,8 @@ fun CloudStreamDesktopApp(
                             DesktopRoute.TopLevel.Extensions -> ExtensionsScreen(
                                 viewModel = extensionsViewModel,
                                 repoManager = repoManager,
+                                settings = settings,
+                                onOpenSettings = { selectTab(DesktopRoute.TopLevel.Settings) },
                                 onNotify = ::notify,
                             )
                             DesktopRoute.TopLevel.Settings -> SettingsScreen(
@@ -233,6 +237,10 @@ fun CloudStreamDesktopApp(
                                 currentPrimaryColor = primaryColor,
                                 onThemeModeChange = onThemeModeChange,
                                 onPrimaryColorChange = onPrimaryColorChange,
+                                onReloadRepositories = {
+                                    extensionsViewModel.onAction(com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init)
+                                },
+                                onOpenSetup = onOpenSetup,
                                 onNotify = ::notify,
                             )
                         }

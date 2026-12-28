@@ -1,0 +1,179 @@
+package com.lagradost.cloudstream4
+
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream4.providers.ContentFilters
+import com.lagradost.cloudstream4.providers.ProviderEntry
+import com.lagradost.cloudstream4.providers.ProviderSearchStatus
+import com.lagradost.cloudstream4.providers.SearchCoordinator
+import com.mihon.common.preference.JvmPreferenceStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+import com.lagradost.cloudstream3.newMovieSearchResponse
+
+class SearchAndSetupTest {
+
+    private fun tempPrefs(): Pair<AppSettings, DesktopPreferences> {
+        val dir = Files.createTempDirectory("cs-search-setup").toFile()
+        val file = File(dir, "prefs.properties")
+        val store = JvmPreferenceStore(file)
+        return AppSettings(file) to DesktopPreferences(store)
+    }
+
+    private fun fakeProvider(
+        providerName: String,
+        types: Set<TvType> = setOf(TvType.Movie),
+    ): ProviderEntry {
+        val api = object : MainAPI() {
+            override var name: String = providerName
+            override val supportedTypes: Set<TvType> = types
+        }
+        return ProviderEntry(api, isBuiltIn = false)
+    }
+
+    private fun fakeItem(name: String, apiName: String, type: TvType = TvType.Movie): SearchResponse {
+        val api = fakeProvider(apiName, setOf(type)).api
+        return api.newMovieSearchResponse(
+            name = name,
+            url = "https://example.com/$apiName/$name",
+            type = type,
+        )
+    }
+
+    @Test
+    fun setupAndSearchPreferencesPersistAcrossReload() {
+        val dir = Files.createTempDirectory("cs-setup-persist").toFile()
+        val file = File(dir, "prefs.properties")
+        val prefs = DesktopPreferences(JvmPreferenceStore(file))
+
+        assertFalse(prefs.hasCompletedSetup.get())
+        assertEquals(8, prefs.searchTimeoutSeconds.get())
+        assertTrue(prefs.searchGroupedByProvider.get())
+
+        prefs.hasCompletedSetup.set(true)
+        prefs.searchTimeoutSeconds.set(12)
+        prefs.searchGroupedByProvider.set(false)
+
+        val reloaded = DesktopPreferences(JvmPreferenceStore(file))
+        assertTrue(reloaded.hasCompletedSetup.get())
+        assertEquals(12, reloaded.searchTimeoutSeconds.get())
+        assertFalse(reloaded.searchGroupedByProvider.get())
+    }
+
+    @Test
+    fun contentFiltersToggleNsfwWithoutDroppingOtherTypes() {
+        val (settings, _) = tempPrefs()
+        assertFalse(ContentFilters.isNsfwEnabled(settings))
+        val initialTypes = ContentFilters.getSelectedMediaTypes(settings)
+        assertTrue(TvType.Movie in initialTypes)
+        assertFalse(TvType.NSFW in initialTypes)
+
+        ContentFilters.setNsfwEnabled(settings, true)
+        assertTrue(ContentFilters.isNsfwEnabled(settings))
+        assertTrue(settings.provider.enableNsfwOnProviders.get())
+        assertTrue(settings.provider.preferredMedia.get().contains(TvType.NSFW.ordinal.toString()))
+        assertTrue(TvType.Movie in ContentFilters.getSelectedMediaTypes(settings))
+
+        ContentFilters.setNsfwEnabled(settings, false)
+        assertFalse(ContentFilters.isNsfwEnabled(settings))
+        assertFalse(settings.provider.enableNsfwOnProviders.get())
+        assertTrue(TvType.Movie in ContentFilters.getSelectedMediaTypes(settings))
+    }
+
+    @Test
+    fun contentFiltersHideNsfwOnlyProvidersWhenDisabled() {
+        val normal = fakeProvider("Normal", setOf(TvType.Movie, TvType.TvSeries))
+        val mixed = fakeProvider("Mixed", setOf(TvType.Movie, TvType.NSFW))
+        val nsfwOnly = fakeProvider("AdultOnly", setOf(TvType.NSFW))
+
+        val hidden = ContentFilters.filterVisibleProviders(listOf(normal, mixed, nsfwOnly), nsfwEnabled = false)
+        assertEquals(listOf("Normal", "Mixed"), hidden.map { it.name })
+
+        val shown = ContentFilters.filterVisibleProviders(listOf(normal, mixed, nsfwOnly), nsfwEnabled = true)
+        assertEquals(listOf("Normal", "Mixed", "AdultOnly"), shown.map { it.name })
+    }
+
+    @Test
+    fun incrementalSearchStreamsFastResultsIsolatesErrorsAndTimeouts() = runTest {
+        val fast = fakeProvider("Fast")
+        val slow = fakeProvider("Slow")
+        val broken = fakeProvider("Broken")
+        val nsfw = fakeProvider("Adult", setOf(TvType.NSFW))
+
+        val emissions = SearchCoordinator.searchIncremental(
+            targetProviders = listOf(fast, slow, broken, nsfw),
+            query = "matrix",
+            timeoutMs = 300L,
+            maxConcurrency = 4,
+            nsfwEnabled = false,
+            searchFn = { api, _ ->
+                when (api.name) {
+                    "Fast" -> listOf(fakeItem("The Matrix", "Fast", TvType.Movie))
+                    "Slow" -> {
+                        delay(1_200L)
+                        listOf(fakeItem("Slow Matrix", "Slow", TvType.Movie))
+                    }
+                    "Broken" -> error("HTTP 500")
+                    "Adult" -> listOf(fakeItem("NSFW Item", "Adult", TvType.NSFW))
+                    else -> emptyList()
+                }
+            },
+        ).toList()
+
+        // Initial snapshot + one per provider
+        assertEquals(5, emissions.size)
+        val finalSnapshot = emissions.last()
+        assertFalse(finalSnapshot.isRunning)
+        assertEquals(4, finalSnapshot.completedProviders)
+
+        assertEquals(ProviderSearchStatus.Done, finalSnapshot.resultsByProvider["Fast"]?.status)
+        assertEquals(ProviderSearchStatus.TimedOut, finalSnapshot.resultsByProvider["Slow"]?.status)
+        assertEquals(ProviderSearchStatus.Failed, finalSnapshot.resultsByProvider["Broken"]?.status)
+        assertEquals(ProviderSearchStatus.Empty, finalSnapshot.resultsByProvider["Adult"]?.status)
+
+        val groups = SearchCoordinator.matchedGroups(finalSnapshot, emptySet(), null, nsfwEnabled = false)
+        assertEquals(listOf("Fast"), groups.map { it.providerName })
+        assertEquals(1, SearchCoordinator.flatItems(groups).size)
+
+        val (timedOut, failed, empty) = SearchCoordinator.summaryBuckets(finalSnapshot)
+        assertEquals(listOf("Slow"), timedOut.map { it.providerName })
+        assertEquals(listOf("Broken"), failed.map { it.providerName })
+        assertEquals(listOf("Adult"), empty.map { it.providerName })
+    }
+
+    @Test
+    fun matchedGroupsFiltersBySelectedProvidersAndTvType() = runTest {
+        val p1 = fakeProvider("Alpha")
+        val p2 = fakeProvider("Beta")
+
+        val finalSnapshot = SearchCoordinator.searchIncremental(
+            targetProviders = listOf(p1, p2),
+            query = "test",
+            searchFn = { api, _ ->
+                when (api.name) {
+                    "Alpha" -> listOf(
+                        fakeItem("Movie A", "Alpha", TvType.Movie),
+                        fakeItem("Anime A", "Alpha", TvType.Anime),
+                    )
+                    else -> listOf(fakeItem("Movie B", "Beta", TvType.Movie))
+                }
+            },
+        ).toList().last()
+
+        val alphaAnime = SearchCoordinator.matchedGroups(finalSnapshot, setOf("Alpha"), TvType.Anime, nsfwEnabled = false)
+        assertEquals(1, alphaAnime.size)
+        assertEquals("Anime A", alphaAnime.first().items.single().name)
+
+        val allMovies = SearchCoordinator.matchedGroups(finalSnapshot, emptySet(), TvType.Movie, nsfwEnabled = false)
+        assertEquals(2, allMovies.size)
+    }
+}
