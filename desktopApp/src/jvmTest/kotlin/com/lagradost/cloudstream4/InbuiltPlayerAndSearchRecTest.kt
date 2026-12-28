@@ -128,4 +128,35 @@ class InbuiltPlayerAndSearchRecTest {
         assertEquals("prov::a", feed.topPicks.first().id)
         assertTrue(feed.sections.any { it.title.startsWith("Inspired by Your Searches") })
     }
+
+    @Test
+    fun `InbuiltPlayerFactory prioritizes bundled resources and appDataDir vlc directory`() {
+        val prev = System.getProperty("compose.application.resources.dir")
+        val fakeRes = kotlin.io.path.createTempDirectory("cs-res-test").toFile()
+        try {
+            System.setProperty("compose.application.resources.dir", fakeRes.absolutePath)
+            val dirs = com.lagradost.cloudstream4.player.InbuiltPlayerFactory.candidateVlcDirectories()
+            assertEquals(java.io.File(fakeRes, "vlc").absolutePath, dirs.first().absolutePath)
+            assertTrue(dirs.any { it.absolutePath == com.lagradost.cloudstream4.player.VlcEngineDownloader.installDir().absolutePath })
+        } finally {
+            if (prev == null) System.clearProperty("compose.application.resources.dir")
+            else System.setProperty("compose.application.resources.dir", prev)
+            fakeRes.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `VlcEngineDownloader isInstalled detects complete runtime layout`() {
+        val dir = kotlin.io.path.createTempDirectory("cs-vlc-test").toFile()
+        try {
+            assertEquals(false, com.lagradost.cloudstream4.player.VlcEngineDownloader.isInstalled(dir))
+            java.io.File(dir, "libvlc.dll").writeText("dll")
+            java.io.File(dir, "libvlccore.dll").writeText("dll")
+            java.io.File(dir, "plugins").mkdirs()
+            assertEquals(true, com.lagradost.cloudstream4.player.VlcEngineDownloader.isInstalled(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
+

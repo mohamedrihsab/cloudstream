@@ -1,0 +1,2 @@
+# Placeholder so Compose Desktop appResourcesRootDir always exists.
+# CI populates desktopApp/src/appResources/windows/vlc/ with official libvlc + full codec plugins.
