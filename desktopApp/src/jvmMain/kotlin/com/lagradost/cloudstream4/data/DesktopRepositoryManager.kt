@@ -478,6 +478,8 @@ class DesktopRepositoryManager(
             _loadedPluginPaths.value = loadedPlugins.keys.toSet()
             _pluginLoadErrors.value = loadErrors.toMap()
             instance
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             runCatching {
                 val partial = APIHolder.allProviders.filter { it.sourcePlugin == key }

@@ -606,7 +606,7 @@ fun SettingsScreen(
             item {
                 TextPreferenceWidget(
                     title = "CloudStream Desktop",
-                    subtitle = "Version 4.9.1, ${System.getProperty("os.name")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}",
+                    subtitle = "Version 4.9.2, ${System.getProperty("os.name")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}",
                     icon = painterResource(Res.drawable.ic_open_in_new),
                     onPreferenceClick = {
                         DesktopPaths.openUrl("https://github.com/mohamedrihsab/cloudstream")
