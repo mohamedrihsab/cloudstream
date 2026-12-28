@@ -357,6 +357,25 @@ class DesktopCoreTest {
         )
         com.lagradost.cloudstream3.CloudStreamApp.removeKey("shim_test_key")
         assertNull(com.lagradost.cloudstream3.CloudStreamApp.getKeyClass("shim_test_key", String::class.java))
+        assertNotNull(com.lagradost.cloudstream3.CloudStreamApp.context)
+        assertNull(com.lagradost.cloudstream3.CommonActivity.activity)
+        com.lagradost.cloudstream3.CommonActivity.showToast("test")
+        assertNotNull(androidx.appcompat.app.AppCompatActivity().getSupportFragmentManager())
+
+        val jarEntry = DesktopStorage.decodeJson<com.lagradost.cloudstream4.data.SitePluginJson>(
+            """{"url":"https://x.com/p.cs3","jarUrl":"https://x.com/p.jar","jarFileSize":1234,"jarHash":"sha256-deadbeef","name":"Demo"}"""
+        )
+        assertEquals("https://x.com/p.jar", jarEntry.jarUrl)
+        assertEquals(1234L, jarEntry.jarFileSize)
+        assertEquals("sha256-deadbeef", jarEntry.jarHash)
+
+        val syncRepo = com.lagradost.cloudstream3.syncproviders.SyncRepo(
+            com.lagradost.cloudstream3.syncproviders.AccountManager.simklApi
+        )
+        assertNull(syncRepo.authUser())
+        assertEquals(com.lagradost.cloudstream3.syncproviders.SyncIdName.Simkl, syncRepo.syncIdName)
+        assertEquals("Vidguardto2", com.lagradost.cloudstream3.extractors.Vidguardto2().name)
+        assertEquals("Okrulink", com.lagradost.cloudstream3.extractors.Okrulink().name)
     }
 
     @Test
