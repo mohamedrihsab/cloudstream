@@ -45,8 +45,20 @@ data class CachedRecommendationCandidate(
 )
 
 @Serializable
+data class SearchSignal(
+    val query: String,
+    val normalizedQuery: String,
+    val searchCount: Int = 1,
+    val clickedItemIds: List<String> = emptyList(),
+    val clickedTitles: List<String> = emptyList(),
+    val resultCount: Int = 0,
+    val lastSearchedMs: Long = System.currentTimeMillis(),
+)
+
+@Serializable
 data class TasteProfileSnapshot(
     val signals: List<LocalTasteSignal> = emptyList(),
+    val searchSignals: List<SearchSignal> = emptyList(),
     val cachedRelated: List<CachedRecommendationCandidate> = emptyList(),
     val mutedGenres: Set<String> = emptySet(),
     val mutedActors: Set<String> = emptySet(),
@@ -168,6 +180,49 @@ class LocalTasteStore(
             )
             val nextSignals = (listOf(updated) + current.signals.filterNot { it.itemId == itemId }).take(300)
             current.copy(signals = nextSignals)
+        }
+    }
+
+    fun recordSearch(query: String, resultCount: Int = 0) {
+        val clean = query.trim()
+        val norm = clean.lowercase().replace(Regex("\\s+"), " ")
+        if (norm.length < 2) return
+        val now = System.currentTimeMillis()
+        mutate { current ->
+            val existing = current.searchSignals.firstOrNull { it.normalizedQuery == norm }
+            val updated = existing?.copy(
+                query = clean,
+                searchCount = existing.searchCount + 1,
+                resultCount = if (resultCount > 0) resultCount else existing.resultCount,
+                lastSearchedMs = now,
+            ) ?: SearchSignal(
+                query = clean,
+                normalizedQuery = norm,
+                searchCount = 1,
+                resultCount = resultCount,
+                lastSearchedMs = now,
+            )
+            val next = (listOf(updated) + current.searchSignals.filterNot { it.normalizedQuery == norm }).take(150)
+            current.copy(searchSignals = next)
+        }
+    }
+
+    fun recordSearchClick(query: String, itemId: String, itemTitle: String) {
+        val norm = query.trim().lowercase().replace(Regex("\\s+"), " ")
+        if (norm.length < 2) return
+        val now = System.currentTimeMillis()
+        mutate { current ->
+            val existing = current.searchSignals.firstOrNull { it.normalizedQuery == norm }
+                ?: SearchSignal(query = query.trim(), normalizedQuery = norm, lastSearchedMs = now)
+            val nextIds = (listOf(itemId) + existing.clickedItemIds.filterNot { it == itemId }).take(20)
+            val nextTitles = (listOf(itemTitle) + existing.clickedTitles.filterNot { it == itemTitle }).take(20)
+            val updated = existing.copy(
+                clickedItemIds = nextIds,
+                clickedTitles = nextTitles,
+                lastSearchedMs = now,
+            )
+            val next = (listOf(updated) + current.searchSignals.filterNot { it.normalizedQuery == norm }).take(150)
+            current.copy(searchSignals = next)
         }
     }
 

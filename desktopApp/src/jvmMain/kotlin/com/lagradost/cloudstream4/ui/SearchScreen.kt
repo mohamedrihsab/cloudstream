@@ -113,6 +113,7 @@ class SearchUiStateHolder(initialGrouped: Boolean) {
 fun SearchScreen(
     registry: DesktopProviderRegistry,
     libraryStore: LibraryStore,
+    tasteStore: com.lagradost.cloudstream4.data.LocalTasteStore? = null,
     settings: AppSettings,
     desktopPrefs: DesktopPreferences,
     focusSignal: Int,
@@ -347,7 +348,12 @@ fun SearchScreen(
                 }
             },
             onSearchOnlyProvider = { name -> executeSearch(uiState.submittedQuery, providerOverride = setOf(name)) },
-            onOpenDetail = onOpenDetail,
+            onOpenDetail = { apiName, itemUrl, title, posterUrl ->
+                if (!incognito && !desktopPrefs.pauseTasteLearning.get() && uiState.submittedQuery.isNotBlank()) {
+                    tasteStore?.recordSearchClick(uiState.submittedQuery, "$apiName::$itemUrl", title)
+                }
+                onOpenDetail(apiName, itemUrl, title, posterUrl)
+            },
             modifier = Modifier.weight(1f),
         )
     }

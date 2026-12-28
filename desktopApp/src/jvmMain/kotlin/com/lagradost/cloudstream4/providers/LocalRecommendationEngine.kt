@@ -168,11 +168,49 @@ object LocalRecommendationEngine {
             }
         }
 
-        // 4. Local search history intent (newest terms get highest weight)
+        // 4. Deep local search intent (SearchSignals with recency, repeat count, click-through, bigrams & inferred genre/lang/era)
+        val trackedSearchNorms = HashSet<String>()
+        taste.searchSignals.forEach { sig ->
+            trackedSearchNorms += sig.normalizedQuery
+            val ageDays = ((nowMs - sig.lastSearchedMs).coerceAtLeast(0L)) / 86_400_000.0
+            val decay = exp(-ageDays / 14.0)
+            val clickBoost = sig.clickedItemIds.size * 0.65
+            val repeatBoost = ln(1.0 + sig.searchCount.coerceAtLeast(1)) * 0.7
+            val w = (1.35 + repeatBoost + clickBoost) * decay
+
+            val tokens = tokenizeTitle(sig.query)
+            tokens.forEach { tok -> addWeight(keywordWeights, tok, w) }
+            extractBigrams(tokens).forEach { phrase -> addWeight(keywordWeights, phrase, w * 1.25) }
+            sig.clickedTitles.forEach { clicked ->
+                tokenizeTitle(clicked).forEach { tok -> addWeight(keywordWeights, tok, w * 0.55) }
+            }
+            inferSearchIntent(
+                query = sig.query,
+                weight = w,
+                genreWeights = genreWeights,
+                genreLabels = genreLabels,
+                langWeights = langWeights,
+                eraWeights = eraWeights,
+                typeWeights = typeWeights,
+            )
+        }
+
         library.searchHistory.forEachIndexed { idx, rawQuery ->
-            val recencyWeight = 1.2 * exp(-idx * 0.18)
-            tokenizeTitle(rawQuery).forEach { tok ->
-                addWeight(keywordWeights, tok, recencyWeight)
+            val norm = rawQuery.trim().lowercase().replace(Regex("\\s+"), " ")
+            if (norm !in trackedSearchNorms) {
+                val recencyWeight = 1.2 * exp(-idx * 0.18)
+                val tokens = tokenizeTitle(rawQuery)
+                tokens.forEach { tok -> addWeight(keywordWeights, tok, recencyWeight) }
+                extractBigrams(tokens).forEach { phrase -> addWeight(keywordWeights, phrase, recencyWeight * 1.2) }
+                inferSearchIntent(
+                    query = rawQuery,
+                    weight = recencyWeight,
+                    genreWeights = genreWeights,
+                    genreLabels = genreLabels,
+                    langWeights = langWeights,
+                    eraWeights = eraWeights,
+                    typeWeights = typeWeights,
+                )
             }
         }
 
@@ -188,10 +226,10 @@ object LocalRecommendationEngine {
         val topLanguages = topPositive(langWeights, { it.uppercase() }, 6)
         val topEras = topPositive(eraWeights, { it }, 5)
         val topTypes = topPositive(typeWeights, { it }, 6)
-        val topKeywords = topPositive(keywordWeights, { it }, 10)
+        val topKeywords = topPositive(keywordWeights, { it }, 12)
         val topDuration = durationWeights.entries.filter { it.value > 0.0 }.maxByOrNull { it.value }?.key
 
-        val signalCount = taste.signals.size + library.items.size + library.history.size + library.searchHistory.size
+        val signalCount = taste.signals.size + taste.searchSignals.size + library.items.size + library.history.size + library.searchHistory.size
 
         return ComputedTasteProfile(
             genres = topGenres,
@@ -306,16 +344,18 @@ object LocalRecommendationEngine {
         }
 
         val topKeyword = profile.searchKeywords.firstOrNull()
-        if (topKeyword != null) {
-            val kwMatched = scored.filter { it.title.contains(topKeyword.label, ignoreCase = true) }
-            if (kwMatched.isNotEmpty()) {
-                sections += RecommendationSection(
-                    key = "kw_${topKeyword.normalizedKey}",
-                    title = "Inspired by Your Searches (${topKeyword.label})",
-                    subtitle = "Matched locally from your search keywords",
-                    items = kwMatched.take(16),
-                )
-            }
+        val searchSectionItems = scored.filter { item ->
+            item.reasons.any { it.startsWith("Matches \"", ignoreCase = true) || it.startsWith("Search:", ignoreCase = true) } ||
+                (topKeyword != null && item.title.contains(topKeyword.label, ignoreCase = true))
+        }
+        if (searchSectionItems.isNotEmpty()) {
+            val labelHint = topKeyword?.label?.let { " ($it)" }.orEmpty()
+            sections += RecommendationSection(
+                key = "kw_${topKeyword?.normalizedKey ?: "searches"}",
+                title = "Inspired by Your Searches$labelHint",
+                subtitle = "Matched locally from your search phrases, clicks & intent",
+                items = searchSectionItems.take(16),
+            )
         }
 
         return RecommendationFeed(
@@ -364,14 +404,16 @@ object LocalRecommendationEngine {
         }
 
         // Genre / section / keyword overlap
-        val tokens = tokenizeTitle(cand.title) + tokenizeTitle(cand.sectionHint.orEmpty())
+        val titleTokens = tokenizeTitle(cand.title)
+        val tokens = (titleTokens + tokenizeTitle(cand.sectionHint.orEmpty()) + extractBigrams(titleTokens)).distinct()
         val matchedGenres = profile.genres.filter { g ->
             g.normalizedKey !in taste.mutedGenres &&
                 (cand.sectionHint?.contains(g.label, ignoreCase = true) == true ||
                     cand.title.contains(g.label, ignoreCase = true))
         }
         if (matchedGenres.isNotEmpty()) {
-            score += matchedGenres.sumOf { ln(1.0 + it.weight) } * 1.6
+            val synergyBonus = if (matchedGenres.size > 1) (matchedGenres.size - 1) * 0.65 else 0.0
+            score += matchedGenres.sumOf { ln(1.0 + it.weight) } * 1.6 + synergyBonus
             reasons += matchedGenres.first().label
         }
 
@@ -384,6 +426,10 @@ object LocalRecommendationEngine {
             if (topTok != null && reasons.none { it.equals(topTok, ignoreCase = true) }) {
                 reasons += "Matches \"$topTok\""
             }
+        }
+        if (cand.sectionHint?.startsWith("Search:", ignoreCase = true) == true) {
+            score += 1.15
+            reasons += cand.sectionHint
         }
 
         // Year / Era match (from explicit year or title suffix)
@@ -459,17 +505,22 @@ object LocalRecommendationEngine {
             }
             .take(maxProviders)
 
-        val searchQueries = (profile.genres.take(2).map { it.label } +
+        val recentSearchQueries = taste.searchSignals
+            .sortedByDescending { it.lastSearchedMs }
+            .map { it.query }
+            .take(3)
+        val searchQueries = (recentSearchQueries +
+            profile.genres.take(2).map { it.label } +
             profile.actors.take(1).map { it.label } +
             profile.searchKeywords.take(2).map { it.label })
             .distinct()
-            .take(4)
+            .take(5)
 
         val semaphore = Semaphore(4)
         val fetchedLists = prioritizedProviders.map { entry ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {
-                    fetchProviderCandidates(entry, searchQueries, nsfwEnabled)
+                    fetchProviderCandidates(entry, searchQueries, recentSearchQueries.toSet(), nsfwEnabled)
                 }
             }
         }.awaitAll()
@@ -481,6 +532,7 @@ object LocalRecommendationEngine {
     private suspend fun fetchProviderCandidates(
         entry: ProviderEntry,
         searchQueries: List<String>,
+        userSearchSet: Set<String>,
         nsfwEnabled: Boolean,
     ): List<RawCandidate> {
         val out = mutableListOf<RawCandidate>()
@@ -498,11 +550,12 @@ object LocalRecommendationEngine {
                     }
                 }
             }
-            for (q in searchQueries.take(2)) {
+            for (q in searchQueries.take(3)) {
                 val res = withTimeoutOrNull(4_000L) { entry.api.search(q, 1)?.items }
+                val hint = if (q in userSearchSet) "Search: $q" else q
                 res.orEmpty().take(12).forEach { item ->
                     if (ContentFilters.filterSearchItem(item, nsfwEnabled)) {
-                        out += item.toRawCandidate(entry.lang, sectionHint = q)
+                        out += item.toRawCandidate(entry.lang, sectionHint = hint)
                     }
                 }
             }
@@ -613,6 +666,61 @@ object LocalRecommendationEngine {
             .split(Regex("[^a-z0-9]+"))
             .filter { it.length >= 3 && it !in stopWords }
             .distinct()
+
+    internal fun extractBigrams(tokens: List<String>): List<String> {
+        if (tokens.size < 2) return emptyList()
+        return (0 until tokens.size - 1).map { i -> "${tokens[i]} ${tokens[i + 1]}" }.distinct()
+    }
+
+    private fun inferSearchIntent(
+        query: String,
+        weight: Double,
+        genreWeights: MutableMap<String, Double>,
+        genreLabels: MutableMap<String, String>,
+        langWeights: MutableMap<String, Double>,
+        eraWeights: MutableMap<String, Double>,
+        typeWeights: MutableMap<String, Double>,
+    ) {
+        val lower = query.lowercase()
+        val knownGenres = listOf(
+            "action" to "Action", "adventure" to "Adventure", "animation" to "Animation",
+            "comedy" to "Comedy", "crime" to "Crime", "documentary" to "Documentary",
+            "drama" to "Drama", "fantasy" to "Fantasy", "horror" to "Horror",
+            "mystery" to "Mystery", "romance" to "Romance", "sci-fi" to "Sci-Fi",
+            "scifi" to "Sci-Fi", "thriller" to "Thriller", "western" to "Western",
+        )
+        knownGenres.forEach { (needle, label) ->
+            if (Regex("\\b${Regex.escape(needle)}\\b").containsMatchIn(lower)) {
+                val key = label.lowercase()
+                genreLabels.putIfAbsent(key, label)
+                genreWeights[key] = (genreWeights[key] ?: 0.0) + weight * 0.85
+            }
+        }
+        val knownLangs = mapOf(
+            "english" to "en", "hindi" to "hi", "tamil" to "ta", "telugu" to "te",
+            "malayalam" to "ml", "kannada" to "kn", "japanese" to "ja", "korean" to "ko",
+            "spanish" to "es", "french" to "fr", "german" to "de", "arabic" to "ar",
+        )
+        knownLangs.forEach { (needle, code) ->
+            if (Regex("\\b$needle\\b").containsMatchIn(lower)) {
+                langWeights[code] = (langWeights[code] ?: 0.0) + weight * 0.8
+            }
+        }
+        val knownTypes = mapOf(
+            "anime" to "Anime", "movie" to "Movie", "movies" to "Movie",
+            "series" to "TvSeries", "kdrama" to "AsianDrama", "documentary" to "Documentary",
+        )
+        knownTypes.forEach { (needle, typeName) ->
+            if (Regex("\\b$needle\\b").containsMatchIn(lower)) {
+                typeWeights[typeName] = (typeWeights[typeName] ?: 0.0) + weight * 0.75
+            }
+        }
+        extractYearFromTitle(query)?.let { year ->
+            eraForYear(year)?.let { era ->
+                eraWeights[era] = (eraWeights[era] ?: 0.0) + weight * 0.75
+            }
+        }
+    }
 
     private fun extractYearFromTitle(title: String): Int? =
         Regex("\\b(19\\d{2}|20\\d{2})\\b").find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()

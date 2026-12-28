@@ -144,6 +144,8 @@ fun CloudStreamDesktopApp(
     primaryColor: CloudStreamPrimaryColor,
     onThemeModeChange: (CloudStreamThemeMode) -> Unit,
     onPrimaryColorChange: (CloudStreamPrimaryColor) -> Unit,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
     initialTab: DesktopRoute.TopLevel = DesktopRoute.TopLevel.Home,
     onOpenSetup: () -> Unit = {},
 ) {
@@ -162,6 +164,7 @@ fun CloudStreamDesktopApp(
     var searchFocusSignal by remember { mutableStateOf(0) }
     var homeRefreshSignal by remember { mutableStateOf(0) }
     var showCommandPalette by remember { mutableStateOf(false) }
+    var activePlayerSession by remember { mutableStateOf<com.lagradost.cloudstream4.player.InbuiltPlaybackSession?>(null) }
 
     val reduceMotion = LocalReduceMotion.current
     val compactSidebar by desktopPrefs.compactSidebar.changes()
@@ -298,6 +301,7 @@ fun CloudStreamDesktopApp(
                                 desktopPrefs = desktopPrefs,
                                 onBack = { if (detailStack.isNotEmpty()) detailStack.removeAt(detailStack.lastIndex) },
                                 onOpenDetail = ::openDetail,
+                                onLaunchInbuiltPlayer = { session -> activePlayerSession = session },
                                 onNotify = ::notify,
                             )
                         }
@@ -335,6 +339,38 @@ fun CloudStreamDesktopApp(
                 }
             }
         }
+    }
+
+    activePlayerSession?.let { playerSession ->
+        InbuiltPlayerScreen(
+            initialSession = playerSession,
+            desktopPrefs = desktopPrefs,
+            libraryStore = libraryStore,
+            tasteStore = tasteStore,
+            isFullscreen = isFullscreen,
+            onToggleFullscreen = onToggleFullscreen,
+            onOpenExternalFallback = { req ->
+                activePlayerSession = null
+                launchDesktopPlayerWithTracking(
+                    request = req,
+                    desktopPrefs = desktopPrefs,
+                    libraryStore = libraryStore,
+                    tasteStore = tasteStore,
+                    itemId = playerSession.itemId,
+                    episodeKey = playerSession.episodes.getOrNull(playerSession.currentEpisodeIndex)
+                        ?.let(com.lagradost.cloudstream4.data.DetailPlaybackUtils::episodeKey),
+                    title = playerSession.title,
+                    url = playerSession.detailUrl,
+                    apiName = playerSession.apiName,
+                    typeName = playerSession.typeName,
+                    language = playerSession.language,
+                    posterUrl = playerSession.posterUrl,
+                    onNotify = ::notify,
+                )
+            },
+            onClose = { activePlayerSession = null },
+            onNotify = ::notify,
+        )
     }
 }
 
@@ -379,6 +415,7 @@ private fun RenderTopLevelTab(
         DesktopRoute.TopLevel.Search -> SearchScreen(
             registry = registry,
             libraryStore = libraryStore,
+            tasteStore = tasteStore,
             settings = settings,
             desktopPrefs = desktopPrefs,
             focusSignal = searchFocusSignal,
