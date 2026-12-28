@@ -107,8 +107,8 @@ compose.desktop {
                 perUserInstall = true
                 shortcut = true
                 upgradeUuid = "7e41a2b9-9f56-4d8a-8c34-6b8e0d12a4f5"
-                exePackageVersion = "4.9.1"
-                msiPackageVersion = "4.9.1"
+                exePackageVersion = "4.9.2"
+                msiPackageVersion = "4.9.2"
             }
             linux {
                 iconFile.set(iconsRoot.resolve("icon-linux.png"))
