@@ -40,11 +40,10 @@
 This unofficial fork adds a native Windows desktop client located in [`desktopApp/`](desktopApp) built with **Compose Multiplatform (JVM)** and packaged with a bundled runtime (no separate Java install required).
 
 ### Current Features
-- **First-run setup wizard:** Configure theme/accent color, preferred media types (including optional NSFW 18+ toggle), video player, download folder, and search timeout on launch.
+- **First-run setup wizard:** Configure theme/accent color, preferred media types, video player, download folder, and search timeout on launch.
 - **Extension & repository support:** Add CloudStream repositories (`repo.json` / `cloudstreamrepo://`) or import local `.jar`/`.cs3` plugins. Android `.cs3` plugins are automatically translated to JVM bytecode using `dex2jar` (plugins requiring WebView or native Android libraries may not load).
 - **Fast, categorized search:** Streams results incrementally as each provider responds with configurable per-provider timeouts, bounded concurrency, collapsible provider sections, and a **By Provider / All Grid** view toggle.
 - **Desktop provider navigation:** Searchable provider picker dialog (single-select on Home, multi-select on Search) plus horizontal mouse-wheel scrolling and scrollbars for large provider lists.
-- **NSFW (18+) options:** Disabled by default; toggle in the setup wizard or **Settings > Content & NSFW Filters** with an 18+ confirmation dialog to show/hide adult extensions and results.
 - **External player & downloads:** Auto-detects MPV, VLC, PotPlayer, MPC-HC, FFplay, or custom executables, plus parallel downloads, playlists/M3U streams, library/history, and JSON backup/restore.
 
 ### Known Early-Stage Limitations
