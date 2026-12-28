@@ -38,11 +38,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -120,8 +120,8 @@ fun SearchScreen(
     var snapshot by remember { mutableStateOf<SearchProgressSnapshot?>(null) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val collapsedProviders = remember { mutableStateMapOf<String, Boolean>() }
-    val expandedGridProviders = remember { mutableStateMapOf<String, Boolean>() }
+    var collapsedProviders by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var expandedGridProviders by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val posterSize = desktopPrefs.gridPosterSizeDp.get().coerceIn(120, 240).dp
     val showTitle = settings.ui.posterShowTitle.get()
@@ -283,6 +283,12 @@ fun SearchScreen(
             showRating = showRating,
             collapsedProviders = collapsedProviders,
             expandedGridProviders = expandedGridProviders,
+            onToggleCollapse = { name ->
+                collapsedProviders = if (name in collapsedProviders) collapsedProviders - name else collapsedProviders + name
+            },
+            onToggleGrid = { name ->
+                expandedGridProviders = if (name in expandedGridProviders) expandedGridProviders - name else expandedGridProviders + name
+            },
             onSearchOnlyProvider = { name -> executeSearch(submittedQuery, providerOverride = setOf(name)) },
             onOpenDetail = onOpenDetail,
             modifier = Modifier.weight(1f),
@@ -399,7 +405,8 @@ private fun SearchProgressBanner(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .pointerHoverIcon(PointerIcon.Hand)
-                            .clickable(onClick = onCancel),
+                            .clickable(role = Role.Button, onClick = onCancel)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
             }
@@ -462,8 +469,10 @@ private fun SearchResultsContent(
     posterSize: Dp,
     showTitle: Boolean,
     showRating: Boolean,
-    collapsedProviders: MutableMap<String, Boolean>,
-    expandedGridProviders: MutableMap<String, Boolean>,
+    collapsedProviders: Set<String>,
+    expandedGridProviders: Set<String>,
+    onToggleCollapse: (String) -> Unit,
+    onToggleGrid: (String) -> Unit,
     onSearchOnlyProvider: (String) -> Unit,
     onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
     modifier: Modifier = Modifier,
@@ -506,6 +515,8 @@ private fun SearchResultsContent(
             showRating = showRating,
             collapsedProviders = collapsedProviders,
             expandedGridProviders = expandedGridProviders,
+            onToggleCollapse = onToggleCollapse,
+            onToggleGrid = onToggleGrid,
             onSearchOnlyProvider = onSearchOnlyProvider,
             onOpenDetail = onOpenDetail,
             modifier = modifier,
@@ -530,8 +541,10 @@ private fun GroupedSearchResults(
     posterSize: Dp,
     showTitle: Boolean,
     showRating: Boolean,
-    collapsedProviders: MutableMap<String, Boolean>,
-    expandedGridProviders: MutableMap<String, Boolean>,
+    collapsedProviders: Set<String>,
+    expandedGridProviders: Set<String>,
+    onToggleCollapse: (String) -> Unit,
+    onToggleGrid: (String) -> Unit,
     onSearchOnlyProvider: (String) -> Unit,
     onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
     modifier: Modifier = Modifier,
@@ -544,19 +557,13 @@ private fun GroupedSearchResults(
         items(groups, key = { "grp_${it.providerName}" }) { group ->
             ProviderResultSection(
                 group = group,
-                collapsed = collapsedProviders[group.providerName] == true,
-                expandedGrid = expandedGridProviders[group.providerName] == true,
+                collapsed = group.providerName in collapsedProviders,
+                expandedGrid = group.providerName in expandedGridProviders,
                 posterSize = posterSize,
                 showTitle = showTitle,
                 showRating = showRating,
-                onToggleCollapse = {
-                    val current = collapsedProviders[group.providerName] == true
-                    collapsedProviders[group.providerName] = !current
-                },
-                onToggleGrid = {
-                    val current = expandedGridProviders[group.providerName] == true
-                    expandedGridProviders[group.providerName] = !current
-                },
+                onToggleCollapse = { onToggleCollapse(group.providerName) },
+                onToggleGrid = { onToggleGrid(group.providerName) },
                 onSearchOnly = { onSearchOnlyProvider(group.providerName) },
                 onOpenDetail = onOpenDetail,
             )
@@ -598,24 +605,27 @@ private fun ProviderResultSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
         ) {
-            Icon(
-                painter = painterResource(if (collapsed) Res.drawable.ic_chevron_right else Res.drawable.ic_chevron_down),
-                contentDescription = if (collapsed) "Expand ${group.providerName}" else "Collapse ${group.providerName}",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(22.dp)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onToggleCollapse),
-            )
-            Text(
-                text = group.providerName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
                 modifier = Modifier
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onToggleCollapse),
-            )
+                    .clickable(role = Role.Button, onClick = onToggleCollapse)
+                    .padding(vertical = 4.dp),
+            ) {
+                Icon(
+                    painter = painterResource(if (collapsed) Res.drawable.ic_chevron_right else Res.drawable.ic_chevron_down),
+                    contentDescription = if (collapsed) "Expand ${group.providerName}" else "Collapse ${group.providerName}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    text = group.providerName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
             StatusPill(
                 text = "${group.items.size}",
                 containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
@@ -644,8 +654,8 @@ private fun ProviderResultSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onSearchOnly)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .clickable(role = Role.Button, onClick = onSearchOnly)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
             )
             if (!collapsed && group.items.size > 4) {
                 Text(
@@ -655,8 +665,8 @@ private fun ProviderResultSection(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable(onClick = onToggleGrid)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .clickable(role = Role.Button, onClick = onToggleGrid)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
             }
             if (!collapsed && !expandedGrid) {
@@ -816,7 +826,7 @@ private fun ProviderStatusFooter(
                 modifier = Modifier
                     .fillMaxWidth()
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable { expanded = !expanded },
+                    .clickable(role = Role.Button) { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {

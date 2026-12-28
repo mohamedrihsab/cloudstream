@@ -10,6 +10,7 @@ import com.lagradost.cloudstream4.providers.SearchCoordinator
 import com.mihon.common.preference.JvmPreferenceStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import java.io.File
 import java.nio.file.Files
@@ -175,5 +176,70 @@ class SearchAndSetupTest {
 
         val allMovies = SearchCoordinator.matchedGroups(finalSnapshot, emptySet(), TvType.Movie, nsfwEnabled = false)
         assertEquals(2, allMovies.size)
+    }
+
+    @Test
+    fun incrementalSearchEmitsStrictlyMonotonicProgress() = runTest {
+        val providers = (1..20).map { fakeProvider("Provider$it") }
+        val emissions = SearchCoordinator.searchIncremental(
+            targetProviders = providers,
+            query = "monotonic",
+            timeoutMs = 1_000L,
+            maxConcurrency = 8,
+            nsfwEnabled = false,
+            searchFn = { api, _ ->
+                // Mix fast and slightly delayed completions to encourage interleaving
+                val idx = api.name.removePrefix("Provider").toInt()
+                delay(((21 - idx) % 5) * 10L)
+                listOf(fakeItem("Item $idx", api.name, TvType.Movie))
+            },
+        ).toList()
+
+        assertEquals(21, emissions.size)
+        val counts = emissions.map { it.completedProviders }
+        assertEquals((0..20).toList(), counts)
+        emissions.dropLast(1).forEach { assertTrue(it.isRunning) }
+        assertFalse(emissions.last().isRunning)
+    }
+
+    @Test
+    fun nullResponseIsEmptyNotTimedOutEvenNearTimeout() = runTest {
+        val slowNull = fakeProvider("SlowNull")
+        val finalSnapshot = SearchCoordinator.searchIncremental(
+            targetProviders = listOf(slowNull),
+            query = "edge",
+            timeoutMs = 200L,
+            searchFn = { _, _ ->
+                delay(185L)
+                null
+            },
+        ).toList().last()
+
+        assertEquals(ProviderSearchStatus.Empty, finalSnapshot.resultsByProvider["SlowNull"]?.status)
+    }
+
+    @Test
+    fun callerCancellationPropagatesAndStopsSearch() = runTest {
+        val p1 = fakeProvider("Hanging")
+        var cancelled = false
+        val job = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try {
+                SearchCoordinator.searchIncremental(
+                    targetProviders = listOf(p1),
+                    query = "cancel",
+                    timeoutMs = 10_000L,
+                    searchFn = { _, _ ->
+                        delay(10_000L)
+                        emptyList()
+                    },
+                ).toList()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+                throw ce
+            }
+        }
+        job.cancel()
+        job.join()
+        assertTrue(cancelled)
     }
 }

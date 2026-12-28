@@ -13,7 +13,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 
 enum class ProviderSearchStatus {
     Searching,
@@ -103,18 +104,19 @@ object SearchCoordinator {
                             searchFn = searchFn,
                         )
                     }
-                    val snapshot = stateMutex.withLock {
+                    stateMutex.withLock {
                         results[entry.name] = result
                         completed += 1
-                        SearchProgressSnapshot(
-                            query = trimmed,
-                            totalProviders = targetProviders.size,
-                            completedProviders = completed,
-                            isRunning = completed < targetProviders.size,
-                            resultsByProvider = LinkedHashMap(results),
+                        send(
+                            SearchProgressSnapshot(
+                                query = trimmed,
+                                totalProviders = targetProviders.size,
+                                completedProviders = completed,
+                                isRunning = completed < targetProviders.size,
+                                resultsByProvider = LinkedHashMap(results),
+                            )
                         )
                     }
-                    send(snapshot)
                 }
             }
         }
@@ -129,28 +131,26 @@ object SearchCoordinator {
     ): ProviderSearchResult {
         val startNs = System.nanoTime()
         return try {
-            val raw = withTimeoutOrNull(timeoutMs) {
+            val raw = withTimeout(timeoutMs) {
                 searchFn(entry.api, query)
             }
             val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
             if (raw == null) {
-                // withTimeoutOrNull returns null on timeout; also distinguish if elapsed hit timeout.
-                val status = if (elapsedMs >= (timeoutMs * 0.9).toLong()) {
-                    ProviderSearchStatus.TimedOut
-                } else {
-                    ProviderSearchStatus.Empty
-                }
-                val err = if (status == ProviderSearchStatus.TimedOut) {
-                    "Timed out after ${timeoutMs / 1000}s"
-                } else {
-                    null
-                }
-                ProviderSearchResult(entry.name, entry.badge, status, errorMessage = err, durationMs = elapsedMs)
+                ProviderSearchResult(entry.name, entry.badge, ProviderSearchStatus.Empty, durationMs = elapsedMs)
             } else {
                 val filtered = raw.filter { ContentFilters.filterSearchItem(it, nsfwEnabled) }
                 val status = if (filtered.isNotEmpty()) ProviderSearchStatus.Done else ProviderSearchStatus.Empty
                 ProviderSearchResult(entry.name, entry.badge, status, items = filtered, durationMs = elapsedMs)
             }
+        } catch (_: TimeoutCancellationException) {
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+            ProviderSearchResult(
+                providerName = entry.name,
+                badge = entry.badge,
+                status = ProviderSearchStatus.TimedOut,
+                errorMessage = "Timed out after ${timeoutMs / 1000}s",
+                durationMs = elapsedMs,
+            )
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: NotImplementedError) {

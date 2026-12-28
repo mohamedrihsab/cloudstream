@@ -363,7 +363,11 @@ private fun SetupContentStep(
                 DesktopTokens.BorderWidth,
                 if (nsfwEnabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.surfaceVariant,
             ),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(DesktopTokens.RadiusCard))
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable { onToggleNsfw(!nsfwEnabled) },
         ) {
             Row(
                 modifier = Modifier.padding(DesktopTokens.Space4),

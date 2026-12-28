@@ -79,21 +79,21 @@ fun DesktopProviderChipStrip(
     val scope = rememberCoroutineScope()
     val scrollColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = DesktopTokens.PageGutter),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
-        ) {
-            SmallIconActionButton(
-                icon = Res.drawable.ic_chevron_left,
-                contentDescription = "Scroll providers left",
-                onClick = { scope.launch { listState.scrollBy(-280f) } },
-            )
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = DesktopTokens.PageGutter),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
+    ) {
+        SmallIconActionButton(
+            icon = Res.drawable.ic_chevron_left,
+            contentDescription = "Scroll providers left",
+            onClick = { scope.launch { listState.scrollBy(-280f) } },
+        )
+        Column(modifier = Modifier.weight(1f)) {
             LazyRow(
                 state = listState,
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .onPointerEvent(PointerEventType.Scroll) { event ->
                         val change = event.changes.firstOrNull() ?: return@onPointerEvent
                         val delta = if (change.scrollDelta.x != 0f) change.scrollDelta.x else change.scrollDelta.y
@@ -129,64 +129,62 @@ fun DesktopProviderChipStrip(
                     )
                 }
             }
-            SmallIconActionButton(
-                icon = Res.drawable.ic_chevron_right,
-                contentDescription = "Scroll providers right",
-                onClick = { scope.launch { listState.scrollBy(280f) } },
+            Spacer(Modifier.height(4.dp))
+            HorizontalScrollbar(
+                adapter = rememberScrollbarAdapter(listState),
+                style = ScrollbarStyle(
+                    minimalHeight = 24.dp,
+                    thickness = 5.dp,
+                    shape = RoundedCornerShape(3.dp),
+                    hoverDurationMillis = 200,
+                    unhoverColor = scrollColor.copy(alpha = 0.25f),
+                    hoverColor = scrollColor.copy(alpha = 0.6f),
+                ),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = DesktopTokens.Space1),
             )
-            Surface(
-                shape = RoundedCornerShape(DesktopTokens.RadiusControl),
-                color = if (selectedProviders.isNotEmpty()) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-                modifier = Modifier
-                    .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .clickable(onClick = onOpenPicker),
+        }
+        SmallIconActionButton(
+            icon = Res.drawable.ic_chevron_right,
+            contentDescription = "Scroll providers right",
+            onClick = { scope.launch { listState.scrollBy(280f) } },
+        )
+        Surface(
+            shape = RoundedCornerShape(DesktopTokens.RadiusControl),
+            color = if (selectedProviders.isNotEmpty()) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+            modifier = Modifier
+                .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onOpenPicker),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(Res.drawable.ic_filter),
-                        contentDescription = "Choose providers",
-                        tint = if (selectedProviders.isNotEmpty()) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onBackground
-                        },
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = if (selectedProviders.isEmpty()) "Pick" else "${selectedProviders.size} selected",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFeatureSettings = DesktopTokens.TabularNumerals,
-                        ),
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
+                Icon(
+                    painter = painterResource(Res.drawable.ic_filter),
+                    contentDescription = "Choose providers",
+                    tint = if (selectedProviders.isNotEmpty()) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onBackground
+                    },
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = if (selectedProviders.isEmpty()) "Pick" else "${selectedProviders.size} selected",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = DesktopTokens.TabularNumerals,
+                    ),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        HorizontalScrollbar(
-            adapter = rememberScrollbarAdapter(listState),
-            style = ScrollbarStyle(
-                minimalHeight = 24.dp,
-                thickness = 5.dp,
-                shape = RoundedCornerShape(3.dp),
-                hoverDurationMillis = 200,
-                unhoverColor = scrollColor.copy(alpha = 0.25f),
-                hoverColor = scrollColor.copy(alpha = 0.6f),
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 68.dp),
-        )
     }
 }
 
