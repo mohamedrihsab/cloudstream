@@ -17,9 +17,11 @@ import java.util.zip.ZipInputStream
  */
 object VlcEngineDownloader {
     private val mirrorUrls = listOf(
-        "https://get.videolan.org/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
-        "https://get.videolan.org/vlc/3.0.23/win64/vlc-3.0.23-win64.zip",
-        "https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.zip",
+        "https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
+        "https://download.videolan.org/pub/videolan/vlc/3.0.23/win64/vlc-3.0.23-win64.zip",
+        "https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip",
+        "https://ftp.osuosl.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
+        "https://ftp.osuosl.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip",
     )
 
     fun installDir(): File = DesktopPaths.configDir.resolve("vlc")

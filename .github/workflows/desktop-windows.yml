@@ -53,43 +53,57 @@ jobs:
           $tempZip = Join-Path $env:RUNNER_TEMP "vlc-win64.zip"
           $tempExtract = Join-Path $env:RUNNER_TEMP "vlc-extract"
           $urls = @(
-            "https://get.videolan.org/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
-            "https://get.videolan.org/vlc/3.0.23/win64/vlc-3.0.23-win64.zip",
-            "https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.zip"
+            "https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
+            "https://download.videolan.org/pub/videolan/vlc/3.0.23/win64/vlc-3.0.23-win64.zip",
+            "https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip",
+            "https://ftp.osuosl.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
+            "https://ftp.osuosl.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip",
+            "https://mirror.aarnet.edu.au/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip"
           )
-          $downloaded = $false
+          $vlcRootDir = $null
           foreach ($u in $urls) {
             try {
               Write-Host "Downloading $u ..."
-              Invoke-WebRequest -Uri $u -OutFile $tempZip -UseBasicParsing -TimeoutSec 180
-              if ((Get-Item $tempZip).Length -gt 20MB) {
-                $downloaded = $true
-                break
+              if (Test-Path $tempZip) { Remove-Item -Force $tempZip }
+              & curl.exe -fL --retry 2 --connect-timeout 20 --max-time 240 -o $tempZip $u
+              if ($LASTEXITCODE -eq 0 -and (Test-Path $tempZip) -and (Get-Item $tempZip).Length -gt 20MB) {
+                if (Test-Path $tempExtract) { Remove-Item -Recurse -Force $tempExtract }
+                Expand-Archive -Path $tempZip -DestinationPath $tempExtract -Force
+                $candidate = Get-ChildItem -Path $tempExtract -Directory | Select-Object -First 1
+                if ($candidate -and (Test-Path (Join-Path $candidate.FullName "libvlc.dll"))) {
+                  $vlcRootDir = $candidate.FullName
+                  Write-Host "Successfully extracted VLC from $u"
+                  break
+                }
+              } else {
+                Write-Warning "Download from $u failed or was too small (exit=$LASTEXITCODE)"
               }
             } catch {
               Write-Warning "Failed from $u : $_"
             }
           }
-          if (-not $downloaded) {
-            throw "Could not download VLC win64 archive from any official VideoLAN mirror."
+          if (-not $vlcRootDir) {
+            Write-Host "Falling back to Chocolatey official VLC 64-bit package..."
+            & choco install vlc -y --no-progress
+            if (Test-Path "C:\Program Files\VideoLAN\VLC\libvlc.dll") {
+              $vlcRootDir = "C:\Program Files\VideoLAN\VLC"
+            } else {
+              throw "Could not obtain official VLC win64 runtime from VideoLAN mirrors or Chocolatey."
+            }
           }
-          if (Test-Path $tempExtract) { Remove-Item -Recurse -Force $tempExtract }
-          Expand-Archive -Path $tempZip -DestinationPath $tempExtract -Force
-          $vlcRoot = Get-ChildItem -Path $tempExtract -Directory | Select-Object -First 1
-          if (-not $vlcRoot) { throw "Unexpected VLC zip layout" }
 
           New-Item -ItemType Directory -Force -Path $destDir | Out-Null
-          Copy-Item (Join-Path $vlcRoot.FullName "libvlc.dll") $destDir -Force
-          Copy-Item (Join-Path $vlcRoot.FullName "libvlccore.dll") $destDir -Force
-          Copy-Item (Join-Path $vlcRoot.FullName "plugins") $destDir -Recurse -Force
-          if (Test-Path (Join-Path $vlcRoot.FullName "lua")) {
-            Copy-Item (Join-Path $vlcRoot.FullName "lua") $destDir -Recurse -Force
+          Copy-Item (Join-Path $vlcRootDir "libvlc.dll") $destDir -Force
+          Copy-Item (Join-Path $vlcRootDir "libvlccore.dll") $destDir -Force
+          Copy-Item (Join-Path $vlcRootDir "plugins") $destDir -Recurse -Force
+          if (Test-Path (Join-Path $vlcRootDir "lua")) {
+            Copy-Item (Join-Path $vlcRootDir "lua") $destDir -Recurse -Force
           }
-          if (Test-Path (Join-Path $vlcRoot.FullName "hrtfs")) {
-            Copy-Item (Join-Path $vlcRoot.FullName "hrtfs") $destDir -Recurse -Force
+          if (Test-Path (Join-Path $vlcRootDir "hrtfs")) {
+            Copy-Item (Join-Path $vlcRootDir "hrtfs") $destDir -Recurse -Force
           }
           # Generate plugins.dat cache for instant startup across all codecs
-          $cacheGen = Join-Path $vlcRoot.FullName "vlc-cache-gen.exe"
+          $cacheGen = Join-Path $vlcRootDir "vlc-cache-gen.exe"
           if (Test-Path $cacheGen) {
             & $cacheGen (Join-Path $destDir "plugins")
           }
