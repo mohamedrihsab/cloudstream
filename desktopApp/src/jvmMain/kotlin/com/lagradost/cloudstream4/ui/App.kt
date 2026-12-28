@@ -51,10 +51,12 @@ import com.lagradost.cloudstream4.data.DesktopDownloadManager
 import com.lagradost.cloudstream4.data.DesktopRepositoryManager
 import com.lagradost.cloudstream4.data.DirectStreamStore
 import com.lagradost.cloudstream4.data.LibraryStore
+import com.lagradost.cloudstream4.data.LocalTasteStore
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_cs_logo
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_downloads
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_extensions
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_foryou
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_home
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_home_outline
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_library
@@ -78,6 +80,7 @@ sealed interface DesktopRoute {
     ) : DesktopRoute {
         Home("Home", Res.drawable.ic_nav_home, Res.drawable.ic_nav_home_outline),
         Search("Search", Res.drawable.ic_nav_search, Res.drawable.ic_nav_search),
+        ForYou("For You", Res.drawable.ic_nav_foryou, Res.drawable.ic_nav_foryou),
         Library("Library", Res.drawable.ic_nav_library, Res.drawable.ic_nav_library),
         Downloads("Downloads", Res.drawable.ic_nav_downloads, Res.drawable.ic_nav_downloads),
         Streams("Streams", Res.drawable.ic_nav_streams, Res.drawable.ic_nav_streams),
@@ -99,6 +102,7 @@ fun CloudStreamDesktopApp(
     desktopPrefs: DesktopPreferences,
     registry: DesktopProviderRegistry,
     libraryStore: LibraryStore,
+    tasteStore: LocalTasteStore = remember { LocalTasteStore() },
     downloadManager: DesktopDownloadManager,
     streamStore: DirectStreamStore,
     repoManager: DesktopRepositoryManager,
@@ -121,6 +125,7 @@ fun CloudStreamDesktopApp(
     val searchUiState = remember {
         SearchUiStateHolder(desktopPrefs.searchGroupedByProvider.get())
     }
+    val forYouUiState = remember { ForYouUiStateHolder() }
     var searchFocusSignal by remember { mutableStateOf(0) }
     var homeRefreshSignal by remember { mutableStateOf(0) }
 
@@ -185,6 +190,7 @@ fun CloudStreamDesktopApp(
                             initialPosterUrl = topDetail.posterUrl,
                             registry = registry,
                             libraryStore = libraryStore,
+                            tasteStore = tasteStore,
                             downloadManager = downloadManager,
                             desktopPrefs = desktopPrefs,
                             onBack = { detailStack.removeAt(detailStack.lastIndex) },
@@ -214,6 +220,16 @@ fun CloudStreamDesktopApp(
                                     searchScope = scope,
                                     onOpenDetail = ::openDetail,
                                 )
+                                DesktopRoute.TopLevel.ForYou -> ForYouScreen(
+                                    registry = registry,
+                                    libraryStore = libraryStore,
+                                    tasteStore = tasteStore,
+                                    settings = settings,
+                                    desktopPrefs = desktopPrefs,
+                                    uiState = forYouUiState,
+                                    onOpenDetail = ::openDetail,
+                                    onNotify = ::notify,
+                                )
                                 DesktopRoute.TopLevel.Library -> LibraryScreen(
                                     libraryStore = libraryStore,
                                     desktopPrefs = desktopPrefs,
@@ -242,6 +258,7 @@ fun CloudStreamDesktopApp(
                                     settings = settings,
                                     desktopPrefs = desktopPrefs,
                                     libraryStore = libraryStore,
+                                    tasteStore = tasteStore,
                                     repoManager = repoManager,
                                     streamStore = streamStore,
                                     currentThemeMode = themeMode,
@@ -316,6 +333,7 @@ private fun SidebarNav(
             val mainTabs = listOf(
                 DesktopRoute.TopLevel.Home,
                 DesktopRoute.TopLevel.Search,
+                DesktopRoute.TopLevel.ForYou,
                 DesktopRoute.TopLevel.Library,
                 DesktopRoute.TopLevel.Downloads,
                 DesktopRoute.TopLevel.Streams,
@@ -334,7 +352,7 @@ private fun SidebarNav(
             Spacer(Modifier.weight(1f))
 
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                color = MaterialTheme.colorScheme.outlineVariant,
                 modifier = Modifier.padding(vertical = DesktopTokens.Space2),
             )
 
@@ -415,10 +433,11 @@ private val ctrlTabShortcuts = mapOf(
     Key.F to DesktopRoute.TopLevel.Search,
     Key.One to DesktopRoute.TopLevel.Home,
     Key.Two to DesktopRoute.TopLevel.Search,
-    Key.Three to DesktopRoute.TopLevel.Library,
-    Key.Four to DesktopRoute.TopLevel.Downloads,
-    Key.Five to DesktopRoute.TopLevel.Streams,
-    Key.Six to DesktopRoute.TopLevel.Extensions,
+    Key.Three to DesktopRoute.TopLevel.ForYou,
+    Key.Four to DesktopRoute.TopLevel.Library,
+    Key.Five to DesktopRoute.TopLevel.Downloads,
+    Key.Six to DesktopRoute.TopLevel.Streams,
+    Key.Seven to DesktopRoute.TopLevel.Extensions,
 )
 
 private fun handleDesktopShortcut(

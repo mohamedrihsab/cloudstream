@@ -77,6 +77,7 @@ fun SettingsScreen(
     onReloadRepositories: () -> Unit,
     onOpenSetup: () -> Unit,
     onNotify: (String) -> Unit,
+    tasteStore: com.lagradost.cloudstream4.data.LocalTasteStore? = null,
 ) {
     var detectedPlayersText by remember {
         mutableStateOf(
@@ -101,6 +102,8 @@ fun SettingsScreen(
     var searchTimeoutSec by remember { mutableStateOf(desktopPrefs.searchTimeoutSeconds.get().coerceIn(3, 60)) }
     var searchGrouped by remember { mutableStateOf(desktopPrefs.searchGroupedByProvider.get()) }
     var reduceMotion by remember { mutableStateOf(desktopPrefs.reduceMotion.get()) }
+    var pauseLearning by remember { mutableStateOf(desktopPrefs.pauseTasteLearning.get()) }
+    var incognitoSearch by remember { mutableStateOf(desktopPrefs.incognitoSearch.get()) }
     val listState = rememberLazyListState()
 
     val preferredMedia by settings.provider.preferredMedia.changes()
@@ -326,6 +329,44 @@ fun SettingsScreen(
                         desktopPrefs.searchGroupedByProvider.set(it)
                     },
                 )
+            }
+
+            item { PreferenceGroupHeader("On-Device Recommendations & Privacy") }
+            item {
+                SwitchPreferenceWidget(
+                    title = "Pause Local Taste Learning",
+                    subtitle = "Recommendations run 100% locally on this PC. Pause to stop recording new genre/actor/watch signals.",
+                    checked = pauseLearning,
+                    onCheckedChanged = {
+                        pauseLearning = it
+                        desktopPrefs.pauseTasteLearning.set(it)
+                    },
+                )
+            }
+            item {
+                SwitchPreferenceWidget(
+                    title = "Private Search by Default",
+                    subtitle = "Do not save search queries to recent history or local recommendations",
+                    checked = incognitoSearch,
+                    onCheckedChanged = {
+                        incognitoSearch = it
+                        desktopPrefs.incognitoSearch.set(it)
+                    },
+                )
+            }
+            if (tasteStore != null) {
+                item {
+                    val sigCount = tasteStore.snapshot.collectAsState().value.signals.size
+                    TextPreferenceWidget(
+                        title = "Reset Local Taste Profile",
+                        subtitle = "$sigCount title signal(s) stored locally in taste_profile.json. Click to wipe.",
+                        icon = null,
+                        onPreferenceClick = {
+                            tasteStore.clearAll()
+                            onNotify("Cleared local taste profile")
+                        },
+                    )
+                }
             }
 
             item { PreferenceGroupHeader("Playback (External Player)") }

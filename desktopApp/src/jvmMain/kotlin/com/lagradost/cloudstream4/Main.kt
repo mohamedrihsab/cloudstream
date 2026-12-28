@@ -49,6 +49,7 @@ fun main() {
     }
 
     val libraryStore = LibraryStore()
+    val tasteStore = com.lagradost.cloudstream4.data.LocalTasteStore()
     val downloadManager = DesktopDownloadManager(appSettings)
     val streamStore = DirectStreamStore()
     val registry = DesktopProviderRegistry()
@@ -167,6 +168,7 @@ fun main() {
                                 desktopPrefs = desktopPrefs,
                                 registry = registry,
                                 libraryStore = libraryStore,
+                                tasteStore = tasteStore,
                                 downloadManager = downloadManager,
                                 streamStore = streamStore,
                                 repoManager = repoManager,

@@ -87,6 +87,7 @@ object DesktopPaths {
     val downloadsFile: File get() = File(configDir, "downloads.json")
     val playlistsFile: File get() = File(configDir, "playlists.json")
     val windowStateFile: File get() = File(configDir, "window.json")
+    val tasteProfileFile: File get() = File(configDir, "taste_profile.json")
 
     fun resolveDownloadsDir(configuredPath: String): File {
         val trimmed = configuredPath.trim()

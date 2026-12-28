@@ -138,6 +138,7 @@ fun SearchScreen(
     val librarySnapshot by libraryStore.snapshot.collectAsState()
     val focusRequester = remember { FocusRequester() }
     var showPickerDialog by remember { mutableStateOf(false) }
+    var incognito by remember { mutableStateOf(desktopPrefs.incognitoSearch.get()) }
 
     val posterSize = desktopPrefs.gridPosterSizeDp.get().coerceIn(120, 240).dp
     val showTitle = settings.ui.posterShowTitle.get()
@@ -167,7 +168,9 @@ fun SearchScreen(
         uiState.activeJob?.cancel()
         uiState.query = trimmed
         uiState.submittedQuery = trimmed
-        libraryStore.addSearchQuery(trimmed)
+        if (!incognito) {
+            libraryStore.addSearchQuery(trimmed)
+        }
         val targets = visibleProviders.filter { activeSelection.isEmpty() || it.name in activeSelection }
         uiState.activeJob = searchScope.launch {
             SearchCoordinator.searchIncremental(
@@ -219,6 +222,11 @@ fun SearchScreen(
                 nsfwEnabled,
             ),
             actions = {
+                WhiteFilterChip(
+                    selected = incognito,
+                    label = if (incognito) "Private Search" else "Save History",
+                    onClick = { incognito = !incognito },
+                )
                 ViewModeToggle(
                     grouped = uiState.groupByProvider,
                     onChange = { grouped ->

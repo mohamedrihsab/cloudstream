@@ -99,6 +99,7 @@ fun DetailScreen(
     libraryStore: LibraryStore,
     downloadManager: DesktopDownloadManager,
     desktopPrefs: DesktopPreferences,
+    tasteStore: com.lagradost.cloudstream4.data.LocalTasteStore? = null,
     onBack: () -> Unit,
     onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
     onNotify: (String) -> Unit,
@@ -133,6 +134,14 @@ fun DetailScreen(
                 errorMessage = "No details returned by ${provider.name}."
             } else {
                 loadResponse = res
+                tasteStore?.recordLoadMetadata(
+                    itemId = itemId,
+                    apiName = apiName,
+                    url = url,
+                    language = provider.lang,
+                    response = res,
+                    paused = desktopPrefs.pauseTasteLearning.get(),
+                )
                 val firstSeason = when (res) {
                     is TvSeriesLoadResponse -> res.episodes.mapNotNull { it.season }.distinct().sorted().firstOrNull()
                     else -> null
@@ -155,20 +164,37 @@ fun DetailScreen(
 
     fun episodeKey(ep: Episode): String = "S${ep.season ?: 0}E${ep.episode ?: 0}"
 
-    fun recordPlayHistory(ep: Episode?, streamUrl: String?) {
+    fun recordPlayHistory(ep: Episode?, streamUrl: String?, positionSec: Long = 0L, durationSec: Long = 0L) {
         val res = loadResponse
+        val title = res?.name ?: initialTitle
+        val typeName = res?.type?.name ?: "Movie"
+        val poster = res?.posterUrl ?: initialPosterUrl
         libraryStore.recordHistory(
             WatchHistoryEntry(
                 itemId = itemId,
-                title = res?.name ?: initialTitle,
+                title = title,
                 url = url,
                 apiName = apiName,
-                type = res?.type?.name ?: "Movie",
-                posterUrl = res?.posterUrl ?: initialPosterUrl,
+                type = typeName,
+                posterUrl = poster,
                 episodeKey = ep?.let(::episodeKey),
                 episodeLabel = ep?.let { "S${it.season ?: 1}E${it.episode ?: 1} ${it.name.orEmpty()}".trim() },
                 streamUrl = streamUrl,
+                positionSeconds = positionSec,
+                durationSeconds = durationSec,
             )
+        )
+        tasteStore?.recordPlaybackEngagement(
+            itemId = itemId,
+            title = title,
+            url = url,
+            apiName = apiName,
+            type = typeName,
+            language = provider.lang,
+            posterUrl = poster,
+            positionSeconds = positionSec,
+            durationSeconds = durationSec,
+            paused = desktopPrefs.pauseTasteLearning.get(),
         )
     }
 
