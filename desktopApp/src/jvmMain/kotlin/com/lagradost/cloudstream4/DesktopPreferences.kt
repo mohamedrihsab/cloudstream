@@ -30,6 +30,9 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
     val defaultProviderName: PreferenceData<String> = store.getString("desktop_default_provider", "")
     val showHeroBanner: PreferenceData<Boolean> = store.getBoolean("desktop_show_hero_banner", true)
     val gridPosterSizeDp: PreferenceData<Int> = store.getInt("desktop_grid_poster_size_dp", 168)
+    val hasCompletedSetup: PreferenceData<Boolean> = store.getBoolean("desktop_setup_completed", false)
+    val searchTimeoutSeconds: PreferenceData<Int> = store.getInt("desktop_search_timeout_sec", 8)
+    val searchGroupedByProvider: PreferenceData<Boolean> = store.getBoolean("desktop_search_grouped", true)
 
     val playerKindChanges: Flow<String> get() = playerKind.changes()
 
@@ -44,7 +47,8 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
         values.forEach { (key, value) ->
             when {
                 value == "true" || value == "false" -> store.getBoolean(key).set(value.toBooleanStrict())
-                key.endsWith("_key") && value.toIntOrNull() != null -> store.getInt(key).set(value.toInt())
+                (key.endsWith("_key") || key.endsWith("_sec") || key.endsWith("_dp")) && value.toIntOrNull() != null ->
+                    store.getInt(key).set(value.toInt())
                 else -> store.getString(key).set(value)
             }
         }

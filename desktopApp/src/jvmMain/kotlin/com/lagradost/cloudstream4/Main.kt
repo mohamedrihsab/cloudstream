@@ -138,22 +138,46 @@ fun main() {
                 window.minimumSize = Dimension(900, 600)
             }
 
+            var showSetup by remember { mutableStateOf(!desktopPrefs.hasCompletedSetup.get()) }
+            var launchTab by remember { mutableStateOf(com.lagradost.cloudstream4.ui.DesktopRoute.TopLevel.Home) }
+
             CloudStreamTheme(mode = themeMode, primaryColor = primaryColor) {
                 CompositionLocalProvider(LocalFocusOutlineDefault provides false) {
-                    CloudStreamDesktopApp(
-                        settings = appSettings,
-                        desktopPrefs = desktopPrefs,
-                        registry = registry,
-                        libraryStore = libraryStore,
-                        downloadManager = downloadManager,
-                        streamStore = streamStore,
-                        repoManager = repoManager,
-                        extensionsViewModel = extensionsViewModel,
-                        themeMode = themeMode,
-                        primaryColor = primaryColor,
-                        onThemeModeChange = { themeMode = it },
-                        onPrimaryColorChange = { primaryColor = it },
-                    )
+                    if (showSetup) {
+                        com.lagradost.cloudstream4.ui.SetupScreen(
+                            settings = appSettings,
+                            desktopPrefs = desktopPrefs,
+                            currentThemeMode = themeMode,
+                            currentPrimaryColor = primaryColor,
+                            onThemeModeChange = { themeMode = it },
+                            onPrimaryColorChange = { primaryColor = it },
+                            onComplete = { openExtensions ->
+                                launchTab = if (openExtensions) {
+                                    com.lagradost.cloudstream4.ui.DesktopRoute.TopLevel.Extensions
+                                } else {
+                                    com.lagradost.cloudstream4.ui.DesktopRoute.TopLevel.Home
+                                }
+                                showSetup = false
+                            },
+                        )
+                    } else {
+                        CloudStreamDesktopApp(
+                            settings = appSettings,
+                            desktopPrefs = desktopPrefs,
+                            registry = registry,
+                            libraryStore = libraryStore,
+                            downloadManager = downloadManager,
+                            streamStore = streamStore,
+                            repoManager = repoManager,
+                            extensionsViewModel = extensionsViewModel,
+                            themeMode = themeMode,
+                            primaryColor = primaryColor,
+                            onThemeModeChange = { themeMode = it },
+                            onPrimaryColorChange = { primaryColor = it },
+                            initialTab = launchTab,
+                            onOpenSetup = { showSetup = true },
+                        )
+                    }
                 }
             }
         }

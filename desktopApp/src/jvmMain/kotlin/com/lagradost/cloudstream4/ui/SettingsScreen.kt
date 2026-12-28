@@ -3,19 +3,38 @@ package com.lagradost.cloudstream4.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream4.AppSettings
 import com.lagradost.cloudstream4.DesktopPaths
 import com.lagradost.cloudstream4.DesktopPlayerKind
 import com.lagradost.cloudstream4.DesktopPreferences
+import com.lagradost.cloudstream4.compose.BlackButton
+import com.lagradost.cloudstream4.compose.WhiteButton
 import com.lagradost.cloudstream4.data.DesktopBackup
 import com.lagradost.cloudstream4.data.DesktopRepositoryManager
 import com.lagradost.cloudstream4.data.DesktopStorage
@@ -28,7 +47,9 @@ import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_extensions
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_settings_outline
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_open_in_new
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_play
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_warning
 import com.lagradost.cloudstream4.player.ExternalPlayerLauncher
+import com.lagradost.cloudstream4.providers.ContentFilters
 import com.lagradost.cloudstream4.theme.CloudStreamPrimaryColor
 import com.lagradost.cloudstream4.theme.CloudStreamThemeMode
 import com.mihon.presentation.settings.widget.EditTextPreferenceWidget
@@ -49,6 +70,8 @@ fun SettingsScreen(
     currentPrimaryColor: CloudStreamPrimaryColor,
     onThemeModeChange: (CloudStreamThemeMode) -> Unit,
     onPrimaryColorChange: (CloudStreamPrimaryColor) -> Unit,
+    onReloadRepositories: () -> Unit,
+    onOpenSetup: () -> Unit,
     onNotify: (String) -> Unit,
 ) {
     var detectedPlayersText by remember {
@@ -71,6 +94,16 @@ fun SettingsScreen(
     var jsdelivrProxy by remember { mutableStateOf(settings.general.jsdelivrProxy.get()) }
     var autoUpdatePlugins by remember { mutableStateOf(settings.plugins.autoUpdate.get()) }
     var posterSize by remember { mutableStateOf(desktopPrefs.gridPosterSizeDp.get()) }
+    var searchTimeoutSec by remember { mutableStateOf(desktopPrefs.searchTimeoutSeconds.get().coerceIn(3, 60)) }
+    var searchGrouped by remember { mutableStateOf(desktopPrefs.searchGroupedByProvider.get()) }
+
+    val preferredMedia by settings.provider.preferredMedia.changes()
+        .collectAsState(initial = settings.provider.preferredMedia.get())
+    val nsfwEnabled = remember(preferredMedia) {
+        ContentFilters.nsfwOrdinalKey in preferredMedia
+    }
+    var showNsfwDialog by remember { mutableStateOf(false) }
+    var showMediaTypesDialog by remember { mutableStateOf(false) }
 
     val playerEntries = remember {
         DesktopPlayerKind.entries.associateWith { it.displayName }
@@ -81,11 +114,42 @@ fun SettingsScreen(
     val posterSizeEntries = remember {
         linkedMapOf(140 to "Compact (140dp)", 168 to "Normal (168dp)", 200 to "Large (200dp)", 230 to "Extra Large (230dp)")
     }
+    val timeoutEntries = remember {
+        linkedMapOf(5 to "5 seconds (Fastest)", 8 to "8 seconds (Default)", 12 to "12 seconds", 20 to "20 seconds", 30 to "30 seconds")
+    }
+
+    if (showNsfwDialog) {
+        NsfwConfirmDialog(
+            onConfirm = {
+                ContentFilters.setNsfwEnabled(settings, true)
+                onReloadRepositories()
+                showNsfwDialog = false
+                onNotify("NSFW extensions and results enabled. Reloading repositories...")
+            },
+            onDismiss = { showNsfwDialog = false },
+        )
+    }
+
+    if (showMediaTypesDialog) {
+        PreferredMediaTypesDialog(
+            selectedTypes = ContentFilters.getSelectedMediaTypes(settings),
+            onDismiss = { showMediaTypesDialog = false },
+            onSave = { updated ->
+                val wasNsfw = nsfwEnabled
+                ContentFilters.setSelectedMediaTypes(settings, updated)
+                if (wasNsfw != (TvType.NSFW in updated)) {
+                    onReloadRepositories()
+                }
+                showMediaTypesDialog = false
+                onNotify("Updated preferred media types")
+            },
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         PageHeader(
             title = "Settings",
-            subtitle = "Customize appearance, video player, downloads, and extensions",
+            subtitle = "Customize appearance, content filters, search, video player, and extensions",
         )
 
         LazyColumn(
@@ -175,6 +239,64 @@ fun SettingsScreen(
                     onCheckedChanged = {
                         rememberWindow = it
                         desktopPrefs.rememberWindowBounds.set(it)
+                    },
+                )
+            }
+
+            item { PreferenceGroupHeader("Content & NSFW Filters") }
+            item {
+                SwitchPreferenceWidget(
+                    title = "Show NSFW Extensions & Results (18+)",
+                    subtitle = if (nsfwEnabled) {
+                        "Adult (18+) extensions and results are visible. Toggle off to hide them."
+                    } else {
+                        "Hidden by default. Enable to show 18+ extensions in repositories and Search."
+                    },
+                    icon = painterResource(Res.drawable.ic_warning),
+                    checked = nsfwEnabled,
+                    onCheckedChanged = { enabled ->
+                        if (enabled) {
+                            showNsfwDialog = true
+                        } else {
+                            ContentFilters.setNsfwEnabled(settings, false)
+                            onReloadRepositories()
+                            onNotify("NSFW extensions and results hidden. Reloading repositories...")
+                        }
+                    },
+                )
+            }
+            item {
+                val activeCount = ContentFilters.getSelectedMediaTypes(settings).size
+                TextPreferenceWidget(
+                    title = "Preferred Media Types",
+                    subtitle = "$activeCount content type(s) enabled for repositories",
+                    icon = null,
+                    onPreferenceClick = { showMediaTypesDialog = true },
+                )
+            }
+
+            item { PreferenceGroupHeader("Search") }
+            item {
+                ListPreferenceWidget(
+                    value = searchTimeoutSec,
+                    title = "Search Timeout per Provider",
+                    subtitle = timeoutEntries[searchTimeoutSec] ?: "${searchTimeoutSec} seconds",
+                    icon = null,
+                    entries = timeoutEntries,
+                    onValueChange = {
+                        searchTimeoutSec = it
+                        desktopPrefs.searchTimeoutSeconds.set(it)
+                    },
+                )
+            }
+            item {
+                SwitchPreferenceWidget(
+                    title = "Group Results by Provider",
+                    subtitle = "Show search results in collapsible sections per source by default",
+                    checked = searchGrouped,
+                    onCheckedChanged = {
+                        searchGrouped = it
+                        desktopPrefs.searchGroupedByProvider.set(it)
                     },
                 )
             }
@@ -407,6 +529,14 @@ fun SettingsScreen(
             item { PreferenceGroupHeader("About") }
             item {
                 TextPreferenceWidget(
+                    title = "Re-run Initial Setup Wizard",
+                    subtitle = "Review theme, content/NSFW filters, player, and download folder",
+                    icon = painterResource(Res.drawable.ic_nav_settings_outline),
+                    onPreferenceClick = onOpenSetup,
+                )
+            }
+            item {
+                TextPreferenceWidget(
                     title = "CloudStream Desktop",
                     subtitle = "Version 4.9.1, ${System.getProperty("os.name")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}",
                     icon = painterResource(Res.drawable.ic_open_in_new),
@@ -417,4 +547,65 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun PreferredMediaTypesDialog(
+    selectedTypes: Set<TvType>,
+    onDismiss: () -> Unit,
+    onSave: (Set<TvType>) -> Unit,
+) {
+    var working by remember(selectedTypes) { mutableStateOf(selectedTypes) }
+    AlertDialog(
+        containerColor = MaterialTheme.colorScheme.surface,
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Preferred Media Types",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space1),
+            ) {
+                items(ContentFilters.selectableMediaTypes, key = { it.name }) { type ->
+                    val checked = type in working
+                    val label = if (type == TvType.NSFW) "NSFW / Adult (18+)" else formatTvTypeBadge(type) ?: type.name
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable {
+                                working = if (checked) working - type else working + type
+                            }
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { isChecked ->
+                                working = if (isChecked) working + type else working - type
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (type == TvType.NSFW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            WhiteButton(text = "Save", onClick = { onSave(working) })
+        },
+        dismissButton = {
+            BlackButton(text = "Cancel", onClick = onDismiss)
+        },
+    )
 }

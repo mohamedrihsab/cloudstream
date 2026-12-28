@@ -25,9 +25,13 @@ data class ProviderEntry(
     val isBuiltIn: Boolean,
 ) {
     val name: String get() = api.name
+    val lang: String get() = api.lang
+    val isNsfw: Boolean get() = api.supportedTypes.contains(com.lagradost.cloudstream3.TvType.NSFW)
+    val isNsfwOnly: Boolean get() = ContentFilters.isNsfwOnlyProvider(api)
     val badge: String
         get() = when {
             isBuiltIn -> "Built-in"
+            isNsfwOnly -> "NSFW"
             api.usesWebView -> "WebView"
             else -> "Plugin"
         }
