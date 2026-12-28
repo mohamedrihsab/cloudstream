@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -225,7 +226,7 @@ fun OnlineSubtitlesDialog(
                             modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(results.take(40), key = { "${it.source}::${it.id}::${it.downloadUrl}" }) { item ->
+                            itemsIndexed(results.take(40), key = { idx, it -> "${idx}_${it.source}::${it.id}::${it.downloadUrl}" }) { _, item ->
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -365,7 +366,7 @@ fun BatchDownloadDialog(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(episodes, key = { DetailPlaybackUtils.episodeKey(it) + "_" + it.data.hashCode() }) { ep ->
+                    itemsIndexed(episodes, key = { idx, it -> "${idx}_${DetailPlaybackUtils.episodeKey(it)}_${it.data.hashCode()}" }) { _, ep ->
                         val key = DetailPlaybackUtils.episodeKey(ep)
                         val checked = selectedStates[key] == true
                         Surface(

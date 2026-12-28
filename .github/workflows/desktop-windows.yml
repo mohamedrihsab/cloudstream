@@ -37,11 +37,93 @@ jobs:
       - name: Run desktop unit tests
         run: .\gradlew.bat :desktopApp:jvmTest
 
+      - name: Cache VLC win64 codec engine
+        id: cache-vlc
+        uses: actions/cache@v4
+        with:
+          path: desktopApp/src/appResources/windows/vlc
+          key: vlc-win64-3.0.24-full-codecs-v1
+
+      - name: Bundle full libvlc & codec plugins (HEVC, AVC, MPEG4, DivX, AV1, AAC, M4A, AC3, DTS, FLAC, Opus, HLS, DASH)
+        if: steps.cache-vlc.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $destDir = "desktopApp/src/appResources/windows/vlc"
+          $tempZip = Join-Path $env:RUNNER_TEMP "vlc-win64.zip"
+          $tempExtract = Join-Path $env:RUNNER_TEMP "vlc-extract"
+          $urls = @(
+            "https://get.videolan.org/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
+            "https://get.videolan.org/vlc/3.0.23/win64/vlc-3.0.23-win64.zip",
+            "https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.zip"
+          )
+          $downloaded = $false
+          foreach ($u in $urls) {
+            try {
+              Write-Host "Downloading $u ..."
+              Invoke-WebRequest -Uri $u -OutFile $tempZip -UseBasicParsing -TimeoutSec 180
+              if ((Get-Item $tempZip).Length -gt 20MB) {
+                $downloaded = $true
+                break
+              }
+            } catch {
+              Write-Warning "Failed from $u : $_"
+            }
+          }
+          if (-not $downloaded) {
+            throw "Could not download VLC win64 archive from any official VideoLAN mirror."
+          }
+          if (Test-Path $tempExtract) { Remove-Item -Recurse -Force $tempExtract }
+          Expand-Archive -Path $tempZip -DestinationPath $tempExtract -Force
+          $vlcRoot = Get-ChildItem -Path $tempExtract -Directory | Select-Object -First 1
+          if (-not $vlcRoot) { throw "Unexpected VLC zip layout" }
+
+          New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+          Copy-Item (Join-Path $vlcRoot.FullName "libvlc.dll") $destDir -Force
+          Copy-Item (Join-Path $vlcRoot.FullName "libvlccore.dll") $destDir -Force
+          Copy-Item (Join-Path $vlcRoot.FullName "plugins") $destDir -Recurse -Force
+          if (Test-Path (Join-Path $vlcRoot.FullName "lua")) {
+            Copy-Item (Join-Path $vlcRoot.FullName "lua") $destDir -Recurse -Force
+          }
+          if (Test-Path (Join-Path $vlcRoot.FullName "hrtfs")) {
+            Copy-Item (Join-Path $vlcRoot.FullName "hrtfs") $destDir -Recurse -Force
+          }
+          # Generate plugins.dat cache for instant startup across all codecs
+          $cacheGen = Join-Path $vlcRoot.FullName "vlc-cache-gen.exe"
+          if (Test-Path $cacheGen) {
+            & $cacheGen (Join-Path $destDir "plugins")
+          }
+          # Verify critical codec & demux plugins are bundled
+          $required = @(
+            "$destDir/libvlc.dll",
+            "$destDir/libvlccore.dll",
+            "$destDir/plugins/codec/libavcodec_plugin.dll",
+            "$destDir/plugins/codec/libfaad_plugin.dll",
+            "$destDir/plugins/demux/libadaptive_plugin.dll",
+            "$destDir/plugins/video_output/libvmem_plugin.dll"
+          )
+          foreach ($f in $required) {
+            if (-not (Test-Path $f)) { throw "Missing required VLC runtime file: $f" }
+          }
+          Write-Host "Bundled VLC engine size:"
+          $sizeMb = ((Get-ChildItem -Path $destDir -Recurse -File | Measure-Object -Property Length -Sum).Sum / 1MB)
+          Write-Host ("{0:N1} MB" -f $sizeMb)
+
       - name: Build Windows installers (.msi and .exe)
         run: .\gradlew.bat :desktopApp:packageMsi :desktopApp:packageExe
 
       - name: Build portable Windows app image
         run: .\gradlew.bat :desktopApp:createDistributable
+
+      - name: Verify bundled libvlc inside app image
+        shell: pwsh
+        run: |
+          $hits = Get-ChildItem -Path "desktopApp/build/compose/binaries/main/app/CloudStream" -Recurse -Filter "libvlc.dll"
+          if (-not $hits) {
+            throw "libvlc.dll was not copied into the packaged Windows app image!"
+          }
+          Write-Host "Verified bundled libvlc.dll at:"
+          $hits | ForEach-Object { Write-Host $_.FullName }
 
       - name: Zip portable Windows app
         shell: pwsh

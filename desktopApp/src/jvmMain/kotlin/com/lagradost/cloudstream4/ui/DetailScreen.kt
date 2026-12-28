@@ -542,7 +542,7 @@ fun DetailScreen(
                             )
                         }
 
-                        items(filteredEpisodes, key = { "${it.season ?: 0}_${it.episode ?: 0}_${it.data.hashCode()}" }) { ep ->
+                        itemsIndexed(filteredEpisodes, key = { idx, it -> "${idx}_${it.season ?: 0}_${it.episode ?: 0}_${it.data.hashCode()}" }) { _, ep ->
                             val epKey = episodeKey(ep)
                             val epResumeSec = historyByEp[epKey]?.positionSeconds?.takeIf { it > 10L } ?: 0L
                             DetailEpisodeRow(
@@ -695,19 +695,29 @@ fun DetailScreen(
                             isSeries = isSeries,
                             year = loadResponse?.year,
                             onExtractEpisodeLinks = { nextEp ->
-                                val nextLinks = mutableListOf<ExtractorLink>()
-                                val nextSubs = mutableListOf<SubtitleFile>()
+                                val nextLinks = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
+                                val nextSubs = java.util.Collections.synchronizedList(mutableListOf<SubtitleFile>())
                                 withContext(Dispatchers.IO) {
                                     runCatching {
                                         provider.loadLinks(
                                             data = nextEp.data,
                                             isCasting = false,
-                                            subtitleCallback = { sub -> nextSubs += sub },
-                                            callback = { l -> nextLinks += l },
+                                            subtitleCallback = { sub ->
+                                                if (sub.url.isNotBlank()) nextSubs += sub
+                                            },
+                                            callback = { l ->
+                                                if (l.url.isNotBlank()) nextLinks += l
+                                            },
                                         )
                                     }
                                 }
-                                com.lagradost.cloudstream4.data.DetailPlaybackUtils.sortLinksByQuality(nextLinks) to nextSubs
+                                val uniqueLinks = synchronized(nextLinks) {
+                                    nextLinks.distinctBy { "${it.url}::${it.name}::${it.source}" }
+                                }
+                                val uniqueSubs = synchronized(nextSubs) {
+                                    nextSubs.distinctBy { it.url.trim() }
+                                }
+                                com.lagradost.cloudstream4.data.DetailPlaybackUtils.sortLinksByQuality(uniqueLinks) to uniqueSubs
                             },
                         )
                     )
@@ -818,19 +828,36 @@ private fun ExtractLinksDialog(
     LaunchedEffect(provider, data) {
         loading = true
         error = null
-        val collectedLinks = mutableListOf<ExtractorLink>()
+        val collectedLinks = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
+        val collectedSubs = java.util.Collections.synchronizedList(mutableListOf<SubtitleFile>())
         val res = withContext(Dispatchers.IO) {
             runCatching {
                 provider.loadLinks(
                     data = data,
                     isCasting = false,
-                    subtitleCallback = { sub -> subtitles += sub },
-                    callback = { link -> collectedLinks += link },
+                    subtitleCallback = { sub ->
+                        if (sub.url.isNotBlank()) {
+                            collectedSubs += sub
+                        }
+                    },
+                    callback = { link ->
+                        if (link.url.isNotBlank()) {
+                            collectedLinks += link
+                        }
+                    },
                 )
             }
         }
+        val uniqueLinks = synchronized(collectedLinks) {
+            collectedLinks.distinctBy { "${it.url}::${it.name}::${it.source}" }
+        }
+        val uniqueSubs = synchronized(collectedSubs) {
+            collectedSubs.distinctBy { it.url.trim() }
+        }
         links.clear()
-        links.addAll(com.lagradost.cloudstream4.data.DetailPlaybackUtils.sortLinksByQuality(collectedLinks))
+        links.addAll(com.lagradost.cloudstream4.data.DetailPlaybackUtils.sortLinksByQuality(uniqueLinks))
+        subtitles.clear()
+        subtitles.addAll(uniqueSubs)
         if (selectedExtractedSubUrl == null) {
             selectedExtractedSubUrl = subtitles.firstOrNull()?.url
         }
@@ -925,7 +952,7 @@ private fun ExtractLinksDialog(
                     }
                     if (filterOptions.size > 1) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(filterOptions, key = { it }) { opt ->
+                            itemsIndexed(filterOptions, key = { idx, opt -> "${idx}_$opt" }) { _, opt ->
                                 WhiteFilterChip(
                                     selected = selectedFilter == opt,
                                     label = opt,
@@ -940,7 +967,7 @@ private fun ExtractLinksDialog(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(filteredPairs, key = { (idx, link, _) -> "${idx}_${link.url}" }) { (idx, link, meta) ->
+                        itemsIndexed(filteredPairs, key = { rowIdx, (idx, link, _) -> "${rowIdx}_${idx}_${link.url}" }) { _, (idx, link, meta) ->
                             val req = PlaybackRequest(
                                 url = link.url,
                                 title = title,
@@ -989,7 +1016,7 @@ private fun ExtractLinksDialog(
                 }
                 if (subtitles.size > 1 && onlineSubPath == null) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(subtitles, key = { it.url }) { sub ->
+                        itemsIndexed(subtitles, key = { idx, sub -> "${idx}_${sub.url}" }) { _, sub ->
                             WhiteFilterChip(
                                 selected = selectedExtractedSubUrl == sub.url,
                                 label = sub.lang,
@@ -1202,7 +1229,7 @@ private fun DetailCastSection(actors: List<com.lagradost.cloudstream3.ActorData>
             color = MaterialTheme.colorScheme.onBackground,
         )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(actors, key = { "${it.actor.name}_${it.roleString}" }) { actorData ->
+            itemsIndexed(actors, key = { idx, it -> "${idx}_${it.actor.name}_${it.roleString}" }) { _, actorData ->
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.width(100.dp),

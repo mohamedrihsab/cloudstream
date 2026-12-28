@@ -225,4 +225,9 @@ fabric.properties
 
 !/gradle/wrapper/gradle-wrapper.jar
 
+# Desktop bundled native media engine (populated by CI or local download)
+desktopApp/src/appResources/windows/vlc/
+desktopApp/src/appResources/windows-x64/vlc/
+
 # End of https://www.toptal.com/developers/gitignore/api/kotlin,java,android,androidstudio,visualstudiocode
+

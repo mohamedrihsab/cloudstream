@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -140,7 +141,12 @@ fun InbuiltPlayerScreen(
     var activeSubtitlePath by remember(initialSession) { mutableStateOf(initialSession.initialOnlineSubtitlePath) }
     var activeSubtitleLabel by remember(initialSession) { mutableStateOf(initialSession.initialOnlineSubtitleLabel) }
 
-    val backend: InbuiltPlayerBackend = remember {
+    var engineReloadKey by remember { mutableStateOf(0) }
+    var installingEngine by remember { mutableStateOf(false) }
+    var installProgressPct by remember { mutableStateOf(0) }
+    var installStatusText by remember { mutableStateOf<String?>(null) }
+
+    val backend: InbuiltPlayerBackend = remember(engineReloadKey) {
         InbuiltPlayerFactory.create(
             initialVolume = desktopPrefs.playerVolumePercent.get(),
             initialBrightness = desktopPrefs.playerBrightnessPercent.get(),
@@ -190,7 +196,7 @@ fun InbuiltPlayerScreen(
     }
 
     // Open initial or switched stream
-    LaunchedEffect(session, activeLinkIndex) {
+    LaunchedEffect(session, activeLinkIndex, engineReloadKey) {
         val link = session.links.getOrNull(activeLinkIndex) ?: return@LaunchedEffect
         val resumePos = if (state.positionSeconds > 2L && session === initialSession) {
             state.positionSeconds
@@ -264,13 +270,15 @@ fun InbuiltPlayerScreen(
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
     }
-    DisposableEffect(Unit) {
+    DisposableEffect(backend) {
         onDispose {
             val s = backend.state.value
-            saveProgressNow(s.positionSeconds, s.durationSeconds)
-            desktopPrefs.playerVolumePercent.set(s.volume)
-            desktopPrefs.playerBrightnessPercent.set(s.brightnessPercent)
-            desktopPrefs.playerDefaultSpeed.set(s.speed.toString())
+            if (s.nativeAvailable) {
+                saveProgressNow(s.positionSeconds, s.durationSeconds)
+                desktopPrefs.playerVolumePercent.set(s.volume)
+                desktopPrefs.playerBrightnessPercent.set(s.brightnessPercent)
+                desktopPrefs.playerDefaultSpeed.set(s.speed.toString())
+            }
             backend.release()
         }
     }
@@ -496,6 +504,32 @@ fun InbuiltPlayerScreen(
         if (!state.nativeAvailable || state.errorMessage != null) {
             PlayerErrorCard(
                 message = state.errorMessage ?: "Inbuilt media engine unavailable.",
+                showDownloadEngine = !state.nativeAvailable && com.lagradost.cloudstream4.DesktopPaths.isWindows,
+                installingEngine = installingEngine,
+                installProgressPct = installProgressPct,
+                installStatusText = installStatusText,
+                onDownloadEngine = {
+                    if (!installingEngine) {
+                        installingEngine = true
+                        installProgressPct = 0
+                        installStatusText = "Preparing download..."
+                        scope.launch {
+                            val res = com.lagradost.cloudstream4.player.VlcEngineDownloader.downloadAndInstallWindows { pct, status ->
+                                installProgressPct = pct
+                                installStatusText = status
+                            }
+                            installingEngine = false
+                            res.onSuccess {
+                                installStatusText = null
+                                onNotify("Built-in codec engine installed! Starting playback...")
+                                engineReloadKey++
+                            }.onFailure { err ->
+                                installStatusText = err.message ?: "Download failed"
+                                onNotify("Codec engine download failed: ${err.message}")
+                            }
+                        }
+                    }
+                },
                 onOpenExternal = ::launchExternalFallback,
                 onSwitchSource = { activePanel = PlayerSidePanel.Sources },
                 onClose = onClose,
@@ -1121,7 +1155,7 @@ private fun TrackSearchList(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(filtered, key = { it.id }) { track ->
+                itemsIndexed(filtered, key = { idx, track -> "${idx}_${track.id}_${track.label}" }) { _, track ->
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = if (track.isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
@@ -1227,7 +1261,7 @@ private fun SubtitleSearchPanel(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(onlineResults, key = { it.id }) { sub ->
+                itemsIndexed(onlineResults, key = { idx, sub -> "${idx}_${sub.source}_${sub.id}_${sub.downloadUrl}" }) { _, sub ->
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1263,9 +1297,15 @@ private fun SubtitleSearchPanel(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayerErrorCard(
     message: String,
+    showDownloadEngine: Boolean,
+    installingEngine: Boolean,
+    installProgressPct: Int,
+    installStatusText: String?,
+    onDownloadEngine: () -> Unit,
     onOpenExternal: () -> Unit,
     onSwitchSource: () -> Unit,
     onClose: () -> Unit,
@@ -1275,7 +1315,7 @@ private fun PlayerErrorCard(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-        modifier = modifier.widthIn(max = 520.dp).padding(24.dp),
+        modifier = modifier.widthIn(max = 580.dp).padding(24.dp),
     ) {
         Column(
             modifier = Modifier.padding(20.dp),
@@ -1291,8 +1331,40 @@ private fun PlayerErrorCard(
                 Text("Inbuilt Player Notice", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
             Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WhiteButton(text = "Open in External Player", onClick = onOpenExternal)
+            if (installingEngine) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(
+                        progress = { (installProgressPct / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = installStatusText ?: "Downloading codec engine...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if (!installStatusText.isNullOrBlank()) {
+                Text(
+                    text = installStatusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (showDownloadEngine) {
+                    WhiteButton(
+                        text = if (installingEngine) "Installing..." else "Download Built-in Codec Engine",
+                        onClick = onDownloadEngine,
+                    )
+                }
+                if (showDownloadEngine) {
+                    BlackButton(text = "Open in External Player", onClick = onOpenExternal)
+                } else {
+                    WhiteButton(text = "Open in External Player", onClick = onOpenExternal)
+                }
                 BlackButton(text = "Switch Source", onClick = onSwitchSource)
                 BlackButton(text = "Back", onClick = onClose)
             }

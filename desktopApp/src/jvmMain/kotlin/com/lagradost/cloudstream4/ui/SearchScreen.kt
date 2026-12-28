@@ -27,7 +27,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -800,7 +802,7 @@ private fun ProviderResultSection(
                         horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
                         modifier = Modifier.desktopHorizontalWheelScroll(rowState, scope, captureVerticalWheel = false),
                     ) {
-                        items(group.items, key = { "${it.apiName}::${it.url}" }) { item ->
+                        itemsIndexed(group.items, key = { idx, it -> "${idx}_${it.apiName}::${it.url}" }) { _, item ->
                             SearchPosterCard(
                                 item = item,
                                 showTitle = showTitle,
@@ -843,7 +845,7 @@ private fun FlatSearchResults(
             verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
             modifier = Modifier.fillMaxSize().padding(end = 10.dp),
         ) {
-            items(results, key = { "${it.apiName}::${it.url}" }) { item ->
+            gridItemsIndexed(results, key = { idx, it -> "${idx}_${it.apiName}::${it.url}" }) { _, item ->
                 SearchPosterCard(
                     item = item,
                     showTitle = showTitle,
