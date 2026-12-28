@@ -242,4 +242,48 @@ class SearchAndSetupTest {
         job.join()
         assertTrue(cancelled)
     }
+
+    @Test
+    fun preferencesExportImportPreservesStringSetAndBooleansSafely() {
+        val dir1 = Files.createTempDirectory("cs-exp").toFile()
+        val file1 = File(dir1, "prefs.properties")
+        val settings1 = AppSettings(file1)
+        ContentFilters.setNsfwEnabled(settings1, true)
+
+        val prefs1 = DesktopPreferences(JvmPreferenceStore(file1))
+        prefs1.customPlayerArgs.set("true") // string value that happens to be literal "true"
+        prefs1.reduceMotion.set(true)
+        prefs1.searchTimeoutSeconds.set(20)
+        val exported = prefs1.exportAll()
+
+        val dir2 = Files.createTempDirectory("cs-imp").toFile()
+        val file2 = File(dir2, "prefs.properties")
+        val prefs2 = DesktopPreferences(JvmPreferenceStore(file2))
+        prefs2.importAll(exported)
+        val settings2 = AppSettings(file2)
+
+        assertTrue(ContentFilters.isNsfwEnabled(settings2))
+        assertEquals("true", prefs2.customPlayerArgs.get())
+        assertTrue(prefs2.reduceMotion.get())
+        assertEquals(20, prefs2.searchTimeoutSeconds.get())
+    }
+
+    @Test
+    fun resolveVisibleDefaultProviderClearsStaleOrHiddenProvider() {
+        val (_, prefs) = tempPrefs()
+        prefs.defaultProviderName.set("HiddenAdultSource")
+        val resolved = prefs.resolveVisibleDefaultProvider(listOf("TMDB Discovery", "CineStream"))
+        assertEquals("TMDB Discovery", resolved)
+        assertEquals("TMDB Discovery", prefs.defaultProviderName.get())
+    }
+
+    @Test
+    fun simplifiedThemesAndAccentsStayBackwardsCompatible() {
+        assertEquals(4, com.lagradost.cloudstream4.ui.DesktopThemeUtils.simplifiedThemes.size)
+        assertEquals(6, com.lagradost.cloudstream4.ui.DesktopThemeUtils.curatedAccents.size)
+        assertEquals(
+            com.lagradost.cloudstream4.theme.CloudStreamThemeMode.Dracula,
+            com.lagradost.cloudstream4.ui.DesktopThemeUtils.parseThemeMode("Dracula"),
+        )
+    }
 }

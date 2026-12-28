@@ -1,11 +1,10 @@
 package com.lagradost.cloudstream4.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.HorizontalScrollbar
-import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -35,13 +33,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,7 +58,6 @@ import org.jetbrains.compose.resources.painterResource
  * Desktop-friendly horizontal chip strip with vertical-wheel-to-horizontal scrolling,
  * left/right step buttons, and a visible horizontal scrollbar.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun DesktopProviderChipStrip(
     providers: List<ProviderEntry>,
@@ -77,7 +72,6 @@ fun DesktopProviderChipStrip(
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val scrollColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     Row(
         modifier = modifier.fillMaxWidth().padding(horizontal = DesktopTokens.PageGutter),
@@ -94,14 +88,7 @@ fun DesktopProviderChipStrip(
                 state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onPointerEvent(PointerEventType.Scroll) { event ->
-                        val change = event.changes.firstOrNull() ?: return@onPointerEvent
-                        val delta = if (change.scrollDelta.x != 0f) change.scrollDelta.x else change.scrollDelta.y
-                        if (delta != 0f) {
-                            scope.launch { listState.scrollBy(delta * 56f) }
-                            change.consume()
-                        }
-                    },
+                    .desktopHorizontalWheelScroll(listState, scope, captureVerticalWheel = true),
                 contentPadding = PaddingValues(horizontal = DesktopTokens.Space1),
                 horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
             ) {
@@ -130,16 +117,8 @@ fun DesktopProviderChipStrip(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            HorizontalScrollbar(
-                adapter = rememberScrollbarAdapter(listState),
-                style = ScrollbarStyle(
-                    minimalHeight = 24.dp,
-                    thickness = 5.dp,
-                    shape = RoundedCornerShape(3.dp),
-                    hoverDurationMillis = 200,
-                    unhoverColor = scrollColor.copy(alpha = 0.25f),
-                    hoverColor = scrollColor.copy(alpha = 0.6f),
-                ),
+            DesktopHorizontalScrollbar(
+                listState = listState,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = DesktopTokens.Space1),
             )
         }
@@ -155,10 +134,14 @@ fun DesktopProviderChipStrip(
             } else {
                 MaterialTheme.colorScheme.surfaceVariant
             },
+            border = BorderStroke(
+                DesktopTokens.BorderWidth,
+                if (selectedProviders.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            ),
             modifier = Modifier
                 .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
                 .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(onClick = onOpenPicker),
+                .clickable(role = Role.Button, onClick = onOpenPicker),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -190,7 +173,7 @@ fun DesktopProviderChipStrip(
 
 /**
  * Searchable dialog for picking a single provider (Home) or multiple providers (Search)
- * when 50-100+ extensions are installed.
+ * with language and media-type quick filters.
  */
 @Composable
 fun ProviderPickerDialog(
@@ -203,20 +186,39 @@ fun ProviderPickerDialog(
     onConfirmMulti: (Set<String>) -> Unit = {},
 ) {
     var filterQuery by remember { mutableStateOf("") }
+    var selectedLang by remember { mutableStateOf<String?>(null) }
+    var selectedType by remember { mutableStateOf<TvType?>(null) }
     var workingSelection by remember(selectedNames) { mutableStateOf(selectedNames) }
 
-    val filteredProviders = remember(providers, filterQuery) {
+    val availableLangs = remember(providers) {
+        providers.mapNotNull { it.lang.trim().lowercase().takeIf { lang -> lang.isNotEmpty() } }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+    }
+    val availableTypes = remember(providers) {
+        listOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.AsianDrama, TvType.Documentary, TvType.Live, TvType.NSFW)
+            .filter { type -> providers.any { type in it.api.supportedTypes } }
+    }
+
+    val filteredProviders = remember(providers, filterQuery, selectedLang, selectedType) {
         val q = filterQuery.trim()
-        if (q.isEmpty()) {
-            providers
-        } else {
-            providers.filter {
-                it.name.contains(q, ignoreCase = true) ||
-                    it.lang.contains(q, ignoreCase = true) ||
-                    it.badge.contains(q, ignoreCase = true)
-            }
+        providers.filter { entry ->
+            val matchesQuery = q.isEmpty() ||
+                entry.name.contains(q, ignoreCase = true) ||
+                entry.lang.contains(q, ignoreCase = true) ||
+                entry.badge.contains(q, ignoreCase = true)
+            val matchesLang = selectedLang == null || entry.lang.equals(selectedLang, ignoreCase = true)
+            val matchesType = selectedType == null || selectedType in entry.api.supportedTypes
+            matchesQuery && matchesLang && matchesType
         }
     }
+
+    val filterRowState = rememberLazyListState()
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     AlertDialog(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -230,7 +232,7 @@ fun ProviderPickerDialog(
         },
         text = {
             Column(
-                modifier = Modifier.width(460.dp),
+                modifier = Modifier.width(500.dp),
                 verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
             ) {
                 BlackTextField(
@@ -240,6 +242,40 @@ fun ProviderPickerDialog(
                     modifier = Modifier.fillMaxWidth(),
                     onValueChange = { filterQuery = it },
                 )
+                if (availableLangs.size > 1 || availableTypes.isNotEmpty()) {
+                    LazyRow(
+                        state = filterRowState,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .desktopHorizontalWheelScroll(filterRowState, scope, captureVerticalWheel = true),
+                    ) {
+                        item(key = "all-lang") {
+                            WhiteFilterChip(
+                                selected = selectedLang == null && selectedType == null,
+                                label = "All",
+                                onClick = {
+                                    selectedLang = null
+                                    selectedType = null
+                                },
+                            )
+                        }
+                        items(availableTypes, key = { "pt_${it.name}" }) { type ->
+                            WhiteFilterChip(
+                                selected = selectedType == type,
+                                label = formatTvTypeBadge(type) ?: type.name,
+                                onClick = { selectedType = if (selectedType == type) null else type },
+                            )
+                        }
+                        items(availableLangs.take(10), key = { "pl_$it" }) { lang ->
+                            WhiteFilterChip(
+                                selected = selectedLang == lang,
+                                label = lang.uppercase(),
+                                onClick = { selectedLang = if (selectedLang == lang) null else lang },
+                            )
+                        }
+                    }
+                }
                 if (multiSelect) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -270,36 +306,43 @@ fun ProviderPickerDialog(
                 }
                 if (filteredProviders.isEmpty()) {
                     Text(
-                        text = "No providers match \"$filterQuery\".",
+                        text = "No providers match the active filters.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = DesktopTokens.Space4),
                     )
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space1),
-                    ) {
-                        items(filteredProviders, key = { it.name }) { entry ->
-                            val isSelected = entry.name in workingSelection
-                            ProviderPickerRow(
-                                entry = entry,
-                                selected = isSelected,
-                                multiSelect = multiSelect,
-                                onClick = {
-                                    if (multiSelect) {
-                                        workingSelection = if (isSelected) {
-                                            workingSelection - entry.name
+                    Box(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxWidth().padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space1),
+                        ) {
+                            items(filteredProviders, key = { it.name }) { entry ->
+                                val isSelected = entry.name in workingSelection
+                                ProviderPickerRow(
+                                    entry = entry,
+                                    selected = isSelected,
+                                    multiSelect = multiSelect,
+                                    onClick = {
+                                        if (multiSelect) {
+                                            workingSelection = if (isSelected) {
+                                                workingSelection - entry.name
+                                            } else {
+                                                workingSelection + entry.name
+                                            }
                                         } else {
-                                            workingSelection + entry.name
+                                            onSelectSingle(entry.name)
+                                            onDismiss()
                                         }
-                                    } else {
-                                        onSelectSingle(entry.name)
-                                        onDismiss()
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                            }
                         }
+                        DesktopVerticalScrollbar(
+                            listState = listState,
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                        )
                     }
                 }
             }
@@ -337,13 +380,13 @@ private fun ProviderPickerRow(
         },
         border = BorderStroke(
             DesktopTokens.BorderWidth,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
         ),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
             .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(onClick = onClick),
+            .clickable(role = if (multiSelect) Role.Checkbox else Role.Button, onClick = onClick),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

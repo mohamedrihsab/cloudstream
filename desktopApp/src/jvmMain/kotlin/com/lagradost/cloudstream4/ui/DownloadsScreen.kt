@@ -90,25 +90,33 @@ fun DownloadsScreen(
                 modifier = Modifier.weight(1f),
             )
         } else {
-            LazyColumn(
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(tasks, key = { it.id }) { task ->
-                    DownloadTaskCard(
-                        task = task,
-                        onCancel = { downloadManager.cancel(task.id) },
-                        onOpenFile = {
-                            if (!DesktopPaths.openFile(File(task.outputPath))) {
-                                onNotify("Could not open downloaded file")
-                            }
-                        },
-                        onRevealFolder = { DesktopPaths.revealInFileManager(File(task.outputPath)) },
-                        onRetry = { downloadManager.retry(task.id) },
-                        onRemove = { downloadManager.remove(task.id, deleteFile = false) },
-                    )
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            androidx.compose.foundation.layout.Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+                ) {
+                    items(tasks, key = { it.id }) { task ->
+                        DownloadTaskCard(
+                            task = task,
+                            onCancel = { downloadManager.cancel(task.id) },
+                            onOpenFile = {
+                                if (!DesktopPaths.openFile(File(task.outputPath))) {
+                                    onNotify("Could not open downloaded file")
+                                }
+                            },
+                            onRevealFolder = { DesktopPaths.revealInFileManager(File(task.outputPath)) },
+                            onRetry = { downloadManager.retry(task.id) },
+                            onRemove = { downloadManager.remove(task.id, deleteFile = false) },
+                        )
+                    }
                 }
+                DesktopVerticalScrollbar(
+                    listState = listState,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
             }
         }
     }

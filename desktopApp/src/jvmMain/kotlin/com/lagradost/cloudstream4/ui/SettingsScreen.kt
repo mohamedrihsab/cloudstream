@@ -1,17 +1,21 @@
 package com.lagradost.cloudstream4.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
@@ -96,6 +100,8 @@ fun SettingsScreen(
     var posterSize by remember { mutableStateOf(desktopPrefs.gridPosterSizeDp.get()) }
     var searchTimeoutSec by remember { mutableStateOf(desktopPrefs.searchTimeoutSeconds.get().coerceIn(3, 60)) }
     var searchGrouped by remember { mutableStateOf(desktopPrefs.searchGroupedByProvider.get()) }
+    var reduceMotion by remember { mutableStateOf(desktopPrefs.reduceMotion.get()) }
+    val listState = rememberLazyListState()
 
     val preferredMedia by settings.provider.preferredMedia.changes()
         .collectAsState(initial = settings.provider.preferredMedia.get())
@@ -152,96 +158,117 @@ fun SettingsScreen(
             subtitle = "Customize appearance, content filters, search, video player, and extensions",
         )
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            item { PreferenceGroupHeader("Appearance") }
-            item {
-                ListPreferenceWidget(
-                    value = currentThemeMode.name,
-                    title = "Theme Mode",
-                    subtitle = DesktopThemeUtils.themeModeEntries[currentThemeMode.name] ?: currentThemeMode.name,
-                    icon = null,
-                    entries = DesktopThemeUtils.themeModeEntries,
-                    onValueChange = { name ->
-                        settings.ui.theme.set(name)
-                        onThemeModeChange(DesktopThemeUtils.parseThemeMode(name))
-                    },
-                )
-            }
-            item {
-                val colorKey = settings.ui.primaryColor.get().ifBlank { "Normal" }
-                ListPreferenceWidget(
-                    value = colorKey,
-                    title = "Accent Color",
-                    subtitle = DesktopThemeUtils.primaryColorEntries[colorKey] ?: currentPrimaryColor.name,
-                    icon = null,
-                    entries = DesktopThemeUtils.primaryColorEntries,
-                    onValueChange = { key ->
-                        settings.ui.primaryColor.set(key)
-                        onPrimaryColorChange(DesktopThemeUtils.parsePrimaryColor(key))
-                    },
-                )
-            }
-            item {
-                ListPreferenceWidget(
-                    value = posterSize,
-                    title = "Poster Card Size",
-                    subtitle = posterSizeEntries[posterSize] ?: "${posterSize}dp",
-                    icon = null,
-                    entries = posterSizeEntries,
-                    onValueChange = {
-                        posterSize = it
-                        desktopPrefs.gridPosterSizeDp.set(it)
-                    },
-                )
-            }
-            item {
-                SwitchPreferenceWidget(
-                    title = "Show Featured Hero Banner",
-                    subtitle = "Display the highlighted title card at the top of Home",
-                    checked = showHeroBanner,
-                    onCheckedChanged = {
-                        showHeroBanner = it
-                        desktopPrefs.showHeroBanner.set(it)
-                    },
-                )
-            }
-            item {
-                SwitchPreferenceWidget(
-                    title = "Show Poster Titles",
-                    subtitle = "Display title labels below poster cards",
-                    checked = showTitle,
-                    onCheckedChanged = {
-                        showTitle = it
-                        settings.ui.posterShowTitle.set(it)
-                    },
-                )
-            }
-            item {
-                SwitchPreferenceWidget(
-                    title = "Show Poster Ratings",
-                    subtitle = "Show score badge in the corner of poster cards",
-                    checked = showRating,
-                    onCheckedChanged = {
-                        showRating = it
-                        settings.ui.posterShowRating.set(it)
-                    },
-                )
-            }
-            item {
-                SwitchPreferenceWidget(
-                    title = "Remember Window Size & Position",
-                    subtitle = "Restore window layout on startup",
-                    checked = rememberWindow,
-                    onCheckedChanged = {
-                        rememberWindow = it
-                        desktopPrefs.rememberWindowBounds.set(it)
-                    },
-                )
-            }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                item { PreferenceGroupHeader("Appearance") }
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Theme Mode",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        ThemeModePreviewGrid(
+                            selectedMode = currentThemeMode,
+                            accentColor = currentPrimaryColor.color,
+                            onSelectMode = { mode ->
+                                settings.ui.theme.set(mode.name)
+                                onThemeModeChange(mode)
+                            },
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Accent Color",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        AccentColorSwatchRow(
+                            selectedColor = currentPrimaryColor,
+                            onSelectColor = { key, color ->
+                                settings.ui.primaryColor.set(key)
+                                onPrimaryColorChange(color)
+                            },
+                        )
+                    }
+                }
+                item {
+                    ListPreferenceWidget(
+                        value = posterSize,
+                        title = "Poster Card Size",
+                        subtitle = posterSizeEntries[posterSize] ?: "${posterSize}dp",
+                        icon = null,
+                        entries = posterSizeEntries,
+                        onValueChange = {
+                            posterSize = it
+                            desktopPrefs.gridPosterSizeDp.set(it)
+                        },
+                    )
+                }
+                item {
+                    SwitchPreferenceWidget(
+                        title = "Show Featured Hero Banner",
+                        subtitle = "Display the highlighted title card at the top of Home",
+                        checked = showHeroBanner,
+                        onCheckedChanged = {
+                            showHeroBanner = it
+                            desktopPrefs.showHeroBanner.set(it)
+                        },
+                    )
+                }
+                item {
+                    SwitchPreferenceWidget(
+                        title = "Show Poster Titles",
+                        subtitle = "Display title labels below poster cards",
+                        checked = showTitle,
+                        onCheckedChanged = {
+                            showTitle = it
+                            settings.ui.posterShowTitle.set(it)
+                        },
+                    )
+                }
+                item {
+                    SwitchPreferenceWidget(
+                        title = "Show Poster Ratings",
+                        subtitle = "Show score badge in the corner of poster cards",
+                        checked = showRating,
+                        onCheckedChanged = {
+                            showRating = it
+                            settings.ui.posterShowRating.set(it)
+                        },
+                    )
+                }
+                item {
+                    SwitchPreferenceWidget(
+                        title = "Reduce Motion",
+                        subtitle = "Disable hover scaling and slide transitions for faster static navigation",
+                        checked = reduceMotion,
+                        onCheckedChanged = {
+                            reduceMotion = it
+                            desktopPrefs.reduceMotion.set(it)
+                        },
+                    )
+                }
+                item {
+                    SwitchPreferenceWidget(
+                        title = "Remember Window Size & Position",
+                        subtitle = "Restore window layout on startup",
+                        checked = rememberWindow,
+                        onCheckedChanged = {
+                            rememberWindow = it
+                            desktopPrefs.rememberWindowBounds.set(it)
+                        },
+                    )
+                }
 
             item { PreferenceGroupHeader("Content & NSFW Filters") }
             item {
@@ -541,10 +568,15 @@ fun SettingsScreen(
                     subtitle = "Version 4.9.1, ${System.getProperty("os.name")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}",
                     icon = painterResource(Res.drawable.ic_open_in_new),
                     onPreferenceClick = {
-                        DesktopPaths.openUrl("https://github.com/recloudstream/cloudstream")
+                        DesktopPaths.openUrl("https://github.com/mohamedrihsab/cloudstream")
                     },
                 )
             }
+        }
+            DesktopVerticalScrollbar(
+                listState = listState,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
         }
     }
 }

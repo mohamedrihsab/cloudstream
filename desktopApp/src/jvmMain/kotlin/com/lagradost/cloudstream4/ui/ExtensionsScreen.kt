@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -199,36 +200,51 @@ fun ExtensionsScreen(
 
         // Repository selector chips
         if (repoList.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item {
-                    WhiteFilterChip(
-                        selected = state.pluginFilter.repository == null,
-                        label = "All Repos",
-                        onClick = { viewModel.onAction(ExtensionsAction.SelectRepository(null)) },
-                    )
+            val repoChipState = rememberLazyListState()
+            Column(modifier = Modifier.fillMaxWidth()) {
+                LazyRow(
+                    state = repoChipState,
+                    contentPadding = PaddingValues(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .desktopHorizontalWheelScroll(repoChipState, scope, captureVerticalWheel = true),
+                ) {
+                    item {
+                        WhiteFilterChip(
+                            selected = state.pluginFilter.repository == null,
+                            label = "All Repos",
+                            onClick = { viewModel.onAction(ExtensionsAction.SelectRepository(null)) },
+                        )
+                    }
+                    items(repoList, key = { it.uuid.toString() }) { repo ->
+                        WhiteFilterChip(
+                            selected = state.pluginFilter.repository == repo.uuid,
+                            label = repo.info.name,
+                            onClick = {
+                                val target = if (state.pluginFilter.repository == repo.uuid) null else repo.uuid
+                                viewModel.onAction(ExtensionsAction.SelectRepository(target))
+                            },
+                        )
+                    }
                 }
-                items(repoList, key = { it.uuid.toString() }) { repo ->
-                    WhiteFilterChip(
-                        selected = state.pluginFilter.repository == repo.uuid,
-                        label = repo.info.name,
-                        onClick = {
-                            val target = if (state.pluginFilter.repository == repo.uuid) null else repo.uuid
-                            viewModel.onAction(ExtensionsAction.SelectRepository(target))
-                        },
-                    )
-                }
+                Spacer(Modifier.height(4.dp))
+                DesktopHorizontalScrollbar(
+                    listState = repoChipState,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        val mainListState = rememberLazyListState()
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = mainListState,
+                modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             if (repoList.isEmpty() && pluginList.isEmpty()) {
                 item(key = "empty") {
                     EmptyStateView(
@@ -300,48 +316,122 @@ fun ExtensionsScreen(
                 }
             }
         }
+            DesktopVerticalScrollbar(
+                listState = mainListState,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
     }
 
     state.addDialog?.let { dialog ->
+        var bulkMode by remember { mutableStateOf(false) }
         var urlInput by remember(dialog.url) { mutableStateOf(dialog.url) }
+        var bulkInput by remember { mutableStateOf("") }
+        var bulkLoading by remember { mutableStateOf(false) }
+        var bulkFeedback by remember { mutableStateOf<String?>(null) }
+
         AlertDialog(
             containerColor = MaterialTheme.colorScheme.surface,
             onDismissRequest = {
-                if (!dialog.loading) viewModel.onAction(ExtensionsAction.SetRepositoryDialog(null))
+                if (!dialog.loading && !bulkLoading) viewModel.onAction(ExtensionsAction.SetRepositoryDialog(null))
             },
             title = { Text("Add Extension Repository") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Enter a repository manifest URL (repo.json), cloudstreamrepo:// link, or shortcode.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    BlackTextField(
-                        value = urlInput,
-                        placeHolder = "https://raw.githubusercontent.com/.../repo.json",
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        onValueChange = { urlInput = it },
-                    )
-                    if (dialog.loading) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    dialog.error?.let { err ->
-                        Text(
-                            text = err.message ?: "Failed to add repository",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
+                    Row(horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2)) {
+                        WhiteFilterChip(
+                            selected = !bulkMode,
+                            label = "Single URL",
+                            onClick = { bulkMode = false },
                         )
+                        WhiteFilterChip(
+                            selected = bulkMode,
+                            label = "Bulk Paste (Multi-URL)",
+                            onClick = { bulkMode = true },
+                        )
+                    }
+                    if (!bulkMode) {
+                        Text(
+                            "Enter a repository manifest URL (repo.json), cloudstreamrepo:// link, or shortcode.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        BlackTextField(
+                            value = urlInput,
+                            placeHolder = "https://raw.githubusercontent.com/.../repo.json",
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            onValueChange = { urlInput = it },
+                        )
+                        if (dialog.loading) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        dialog.error?.let { err ->
+                            Text(
+                                text = err.message ?: "Failed to add repository",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    } else {
+                        Text(
+                            "Paste one repository URL or shortcode per line to import multiple repositories at once.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        BlackTextField(
+                            value = bulkInput,
+                            placeHolder = "https://.../repo1.json\nhttps://.../repo2.json",
+                            singleLine = false,
+                            modifier = Modifier.fillMaxWidth().height(120.dp),
+                            onValueChange = { bulkInput = it },
+                        )
+                        if (bulkLoading) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        bulkFeedback?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
                 WhiteButton(
-                    text = if (dialog.loading) "Adding..." else "Add",
+                    text = when {
+                        dialog.loading || bulkLoading -> "Adding..."
+                        bulkMode -> "Import All"
+                        else -> "Add"
+                    },
                     onClick = {
-                        if (!dialog.loading && urlInput.isNotBlank()) {
-                            viewModel.onAction(ExtensionsAction.DownloadRepositoryWithDialog(urlInput))
+                        if (!bulkMode) {
+                            if (!dialog.loading && urlInput.isNotBlank()) {
+                                viewModel.onAction(ExtensionsAction.DownloadRepositoryWithDialog(urlInput))
+                            }
+                        } else if (!bulkLoading && bulkInput.isNotBlank()) {
+                            bulkLoading = true
+                            bulkFeedback = null
+                            scope.launch {
+                                val res = repoManager.addRepositoriesBulk(bulkInput.lines())
+                                bulkLoading = false
+                                val summary = buildString {
+                                    append("Added ${res.addedCount}")
+                                    if (res.skippedDuplicates > 0) append(", skipped ${res.skippedDuplicates} duplicate(s)")
+                                    if (res.errors.isNotEmpty()) append(", ${res.errors.size} failed")
+                                }
+                                if (res.addedCount > 0) {
+                                    viewModel.onAction(ExtensionsAction.Init)
+                                }
+                                if (res.errors.isEmpty()) {
+                                    viewModel.onAction(ExtensionsAction.SetRepositoryDialog(null))
+                                    onNotify(summary)
+                                } else {
+                                    bulkFeedback = "$summary\n${res.errors.take(3).joinToString("\n")}"
+                                }
+                            }
                         }
                     },
                 )
@@ -349,7 +439,11 @@ fun ExtensionsScreen(
             dismissButton = {
                 BlackButton(
                     text = "Cancel",
-                    onClick = { viewModel.onAction(ExtensionsAction.SetRepositoryDialog(null)) },
+                    onClick = {
+                        if (!dialog.loading && !bulkLoading) {
+                            viewModel.onAction(ExtensionsAction.SetRepositoryDialog(null))
+                        }
+                    },
                 )
             },
         )

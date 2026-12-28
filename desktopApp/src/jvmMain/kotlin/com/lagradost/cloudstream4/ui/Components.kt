@@ -3,8 +3,12 @@ package com.lagradost.cloudstream4.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.HorizontalScrollbar
+import androidx.compose.foundation.ScrollbarStyle
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -15,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,11 +27,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,10 +51,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +78,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.ic_movie
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_star
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_warning
 import com.lagradost.cloudstream4.player.PlaybackRequest
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -116,7 +129,7 @@ fun PosterCard(
         targetValue = if (isHovered) {
             MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            MaterialTheme.colorScheme.outlineVariant
         },
         animationSpec = tween(durationMillis = DesktopTokens.HoverTransitionMs),
     )
@@ -266,6 +279,75 @@ fun LoadingPosterGrid(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.desktopHorizontalWheelScroll(
+    listState: LazyListState,
+    scope: CoroutineScope,
+    captureVerticalWheel: Boolean = true,
+): Modifier = onPointerEvent(PointerEventType.Scroll) { event ->
+    val change = event.changes.firstOrNull() ?: return@onPointerEvent
+    val horiz = change.scrollDelta.x
+    val vert = change.scrollDelta.y
+    val delta = when {
+        horiz != 0f -> horiz
+        (captureVerticalWheel || event.keyboardModifiers.isShiftPressed) && vert != 0f -> vert
+        else -> 0f
+    }
+    if (delta != 0f) {
+        scope.launch { listState.scrollBy(delta * 56f) }
+        change.consume()
+    }
+}
+
+@Composable
+fun desktopScrollbarStyle(): ScrollbarStyle {
+    val thumbColor = MaterialTheme.colorScheme.onSurfaceVariant
+    return ScrollbarStyle(
+        minimalHeight = 28.dp,
+        thickness = 6.dp,
+        shape = RoundedCornerShape(3.dp),
+        hoverDurationMillis = 180,
+        unhoverColor = thumbColor.copy(alpha = 0.28f),
+        hoverColor = thumbColor.copy(alpha = 0.65f),
+    )
+}
+
+@Composable
+fun DesktopHorizontalScrollbar(
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+) {
+    HorizontalScrollbar(
+        adapter = rememberScrollbarAdapter(listState),
+        style = desktopScrollbarStyle(),
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun DesktopVerticalScrollbar(
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+) {
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(listState),
+        style = desktopScrollbarStyle(),
+        modifier = modifier.fillMaxHeight(),
+    )
+}
+
+@Composable
+fun DesktopGridVerticalScrollbar(
+    gridState: LazyGridState,
+    modifier: Modifier = Modifier,
+) {
+    VerticalScrollbar(
+        adapter = rememberScrollbarAdapter(gridState),
+        style = desktopScrollbarStyle(),
+        modifier = modifier.fillMaxHeight(),
+    )
+}
+
 @Composable
 fun SectionCarousel(
     title: String,
@@ -321,6 +403,7 @@ fun SectionCarousel(
             state = listState,
             contentPadding = PaddingValues(horizontal = DesktopTokens.PageGutter),
             horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+            modifier = Modifier.desktopHorizontalWheelScroll(listState, scope, captureVerticalWheel = false),
         ) {
             items(items, key = { "${it.apiName}::${it.url}" }) { item ->
                 val rating = item.score?.toDouble(10)?.takeIf { it > 0.0 }?.let { "%.1f".format(it) }
@@ -336,6 +419,13 @@ fun SectionCarousel(
                     onClick = { onItemClick(item) },
                 )
             }
+        }
+        if (items.size > 4) {
+            Spacer(Modifier.height(6.dp))
+            DesktopHorizontalScrollbar(
+                listState = listState,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = DesktopTokens.PageGutter),
+            )
         }
     }
 }

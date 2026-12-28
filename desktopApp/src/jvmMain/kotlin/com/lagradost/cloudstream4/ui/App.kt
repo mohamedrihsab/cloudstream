@@ -114,6 +114,13 @@ fun CloudStreamDesktopApp(
     val detailStack = remember { mutableStateListOf<DesktopRoute.Detail>() }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val saveableStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val homeUiState = remember {
+        HomeUiStateHolder(desktopPrefs.defaultProviderName.get().ifBlank { "TMDB Discovery" })
+    }
+    val searchUiState = remember {
+        SearchUiStateHolder(desktopPrefs.searchGroupedByProvider.get())
+    }
     var searchFocusSignal by remember { mutableStateOf(0) }
     var homeRefreshSignal by remember { mutableStateOf(0) }
 
@@ -161,7 +168,7 @@ fun CloudStreamDesktopApp(
                 onSelectTab = ::selectTab,
             )
 
-            VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+            VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
             // Main content area with subtle opacity crossfade
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -185,64 +192,69 @@ fun CloudStreamDesktopApp(
                             onNotify = ::notify,
                         )
                     } else {
-                        when (activeTab) {
-                            DesktopRoute.TopLevel.Home -> HomeScreen(
-                                registry = registry,
-                                libraryStore = libraryStore,
-                                settings = settings,
-                                desktopPrefs = desktopPrefs,
-                                refreshSignal = homeRefreshSignal,
-                                onOpenDetail = ::openDetail,
-                                onNotify = ::notify,
-                            )
-                            DesktopRoute.TopLevel.Search -> SearchScreen(
-                                registry = registry,
-                                libraryStore = libraryStore,
-                                settings = settings,
-                                desktopPrefs = desktopPrefs,
-                                focusSignal = searchFocusSignal,
-                                onOpenDetail = ::openDetail,
-                            )
-                            DesktopRoute.TopLevel.Library -> LibraryScreen(
-                                libraryStore = libraryStore,
-                                desktopPrefs = desktopPrefs,
-                                onOpenDetail = ::openDetail,
-                                onNotify = ::notify,
-                            )
-                            DesktopRoute.TopLevel.Downloads -> DownloadsScreen(
-                                downloadManager = downloadManager,
-                                settings = settings,
-                                onNotify = ::notify,
-                            )
-                            DesktopRoute.TopLevel.Streams -> StreamsScreen(
-                                streamStore = streamStore,
-                                downloadManager = downloadManager,
-                                desktopPrefs = desktopPrefs,
-                                onNotify = ::notify,
-                            )
-                            DesktopRoute.TopLevel.Extensions -> ExtensionsScreen(
-                                viewModel = extensionsViewModel,
-                                repoManager = repoManager,
-                                settings = settings,
-                                onOpenSettings = { selectTab(DesktopRoute.TopLevel.Settings) },
-                                onNotify = ::notify,
-                            )
-                            DesktopRoute.TopLevel.Settings -> SettingsScreen(
-                                settings = settings,
-                                desktopPrefs = desktopPrefs,
-                                libraryStore = libraryStore,
-                                repoManager = repoManager,
-                                streamStore = streamStore,
-                                currentThemeMode = themeMode,
-                                currentPrimaryColor = primaryColor,
-                                onThemeModeChange = onThemeModeChange,
-                                onPrimaryColorChange = onPrimaryColorChange,
-                                onReloadRepositories = {
-                                    extensionsViewModel.onAction(com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init)
-                                },
-                                onOpenSetup = onOpenSetup,
-                                onNotify = ::notify,
-                            )
+                        saveableStateHolder.SaveableStateProvider(activeTab.name) {
+                            when (activeTab) {
+                                DesktopRoute.TopLevel.Home -> HomeScreen(
+                                    registry = registry,
+                                    libraryStore = libraryStore,
+                                    settings = settings,
+                                    desktopPrefs = desktopPrefs,
+                                    refreshSignal = homeRefreshSignal,
+                                    uiState = homeUiState,
+                                    onOpenDetail = ::openDetail,
+                                    onNotify = ::notify,
+                                )
+                                DesktopRoute.TopLevel.Search -> SearchScreen(
+                                    registry = registry,
+                                    libraryStore = libraryStore,
+                                    settings = settings,
+                                    desktopPrefs = desktopPrefs,
+                                    focusSignal = searchFocusSignal,
+                                    uiState = searchUiState,
+                                    searchScope = scope,
+                                    onOpenDetail = ::openDetail,
+                                )
+                                DesktopRoute.TopLevel.Library -> LibraryScreen(
+                                    libraryStore = libraryStore,
+                                    desktopPrefs = desktopPrefs,
+                                    onOpenDetail = ::openDetail,
+                                    onNotify = ::notify,
+                                )
+                                DesktopRoute.TopLevel.Downloads -> DownloadsScreen(
+                                    downloadManager = downloadManager,
+                                    settings = settings,
+                                    onNotify = ::notify,
+                                )
+                                DesktopRoute.TopLevel.Streams -> StreamsScreen(
+                                    streamStore = streamStore,
+                                    downloadManager = downloadManager,
+                                    desktopPrefs = desktopPrefs,
+                                    onNotify = ::notify,
+                                )
+                                DesktopRoute.TopLevel.Extensions -> ExtensionsScreen(
+                                    viewModel = extensionsViewModel,
+                                    repoManager = repoManager,
+                                    settings = settings,
+                                    onOpenSettings = { selectTab(DesktopRoute.TopLevel.Settings) },
+                                    onNotify = ::notify,
+                                )
+                                DesktopRoute.TopLevel.Settings -> SettingsScreen(
+                                    settings = settings,
+                                    desktopPrefs = desktopPrefs,
+                                    libraryStore = libraryStore,
+                                    repoManager = repoManager,
+                                    streamStore = streamStore,
+                                    currentThemeMode = themeMode,
+                                    currentPrimaryColor = primaryColor,
+                                    onThemeModeChange = onThemeModeChange,
+                                    onPrimaryColorChange = onPrimaryColorChange,
+                                    onReloadRepositories = {
+                                        extensionsViewModel.onAction(com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init)
+                                    },
+                                    onOpenSetup = onOpenSetup,
+                                    onNotify = ::notify,
+                                )
+                            }
                         }
                     }
                 }
