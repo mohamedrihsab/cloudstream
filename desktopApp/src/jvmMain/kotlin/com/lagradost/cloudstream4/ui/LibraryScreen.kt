@@ -282,6 +282,30 @@ fun LibraryScreen(
                                 if (item.totalEpisodes != null) "${item.watchedEpisodes.size}/${item.totalEpisodes} ep"
                                 else "${item.watchedEpisodes.size} ep"
                             } else null
+                            val statusMenuItems = listOf(
+                                WatchStatus.Watching,
+                                WatchStatus.PlanToWatch,
+                                WatchStatus.Completed,
+                                WatchStatus.OnHold,
+                                WatchStatus.Dropped,
+                            ).map { st ->
+                                androidx.compose.foundation.ContextMenuItem(
+                                    label = if (item.status == st) "✓ Tag: ${st.label}" else "Tag: ${st.label}",
+                                    onClick = {
+                                        libraryStore.setWatchStatus(
+                                            apiName = item.apiName,
+                                            url = item.url,
+                                            title = item.title,
+                                            type = item.type,
+                                            posterUrl = item.posterUrl,
+                                            status = st,
+                                            year = item.year,
+                                            score = item.score,
+                                        )
+                                        onNotify("Tagged \"${item.title}\" as ${st.label}")
+                                    },
+                                )
+                            }
                             PosterCard(
                                 title = item.title,
                                 posterUrl = item.posterUrl,
@@ -289,6 +313,21 @@ fun LibraryScreen(
                                 badge = item.status.label,
                                 scoreText = item.score?.takeIf { it > 0.0 }?.let { "%.1f".format(it) },
                                 width = null,
+                                isFavorite = item.isFavorite,
+                                onToggleFavorite = {
+                                    val wasFav = item.isFavorite
+                                    libraryStore.toggleFavorite(
+                                        apiName = item.apiName,
+                                        url = item.url,
+                                        title = item.title,
+                                        type = item.type,
+                                        posterUrl = item.posterUrl,
+                                        year = item.year,
+                                        score = item.score,
+                                    )
+                                    onNotify(if (wasFav) "Removed from favorites" else "Added to favorites")
+                                },
+                                extraMenuItems = statusMenuItems,
                                 onClick = { onOpenDetail(item.apiName, item.url, item.title, item.posterUrl) },
                             )
                         }

@@ -84,6 +84,8 @@ import com.lagradost.cloudstream4.compose.BlackButton
 import com.lagradost.cloudstream4.compose.BlackTextField
 import com.lagradost.cloudstream4.compose.WhiteButton
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_bookmark
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_bookmark_border
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_chevron_left
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_chevron_right
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_movie
@@ -135,6 +137,9 @@ fun PosterCard(
     showTitle: Boolean = true,
     showRating: Boolean = true,
     width: Dp? = 168.dp,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
+    extraMenuItems: List<ContextMenuItem> = emptyList(),
     onClick: () -> Unit,
 ) {
     val reduceMotion = LocalReduceMotion.current
@@ -171,12 +176,16 @@ fun PosterCard(
 
     ContextMenuArea(
         items = {
-            listOf(
-                ContextMenuItem("Open Details") { onClick() },
-                ContextMenuItem("Copy Title") {
+            buildList {
+                add(ContextMenuItem("Open Details") { onClick() })
+                if (onToggleFavorite != null) {
+                    add(ContextMenuItem(if (isFavorite) "Remove from Favorites" else "Add to Favorites") { onToggleFavorite() })
+                }
+                addAll(extraMenuItems)
+                add(ContextMenuItem("Copy Title") {
                     scope.launch { runCatching { clipboard.setPlainText("Title", title) } }
-                },
-            )
+                })
+            }
         },
     ) {
         Surface(
@@ -242,6 +251,43 @@ fun PosterCard(
                                 scoreText = scoreText,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             )
+                        }
+                    }
+
+                    if (onToggleFavorite != null && (isFavorite || isHovered)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isFavorite) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.95f)
+                            } else {
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.86f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    role = androidx.compose.ui.semantics.Role.Button,
+                                    onClickLabel = if (isFavorite) "Remove $title from favorites" else "Add $title to favorites",
+                                    onClick = onToggleFavorite,
+                                ),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (isFavorite) Res.drawable.ic_bookmark
+                                        else Res.drawable.ic_bookmark_border
+                                    ),
+                                    contentDescription = if (isFavorite) "Favorited" else "Favorite",
+                                    tint = if (isFavorite) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
 
@@ -443,6 +489,8 @@ fun SectionCarousel(
     showTitle: Boolean,
     showRating: Boolean,
     onItemClick: (SearchResponse) -> Unit,
+    favoriteIds: Set<String> = emptySet(),
+    onToggleFavorite: ((SearchResponse) -> Unit)? = null,
     onLoadMore: (() -> Unit)? = null,
     isLoadingMore: Boolean = false,
 ) {
@@ -516,6 +564,7 @@ fun SectionCarousel(
         ) {
             items(items, key = { "${it.apiName}::${it.url}" }) { item ->
                 val rating = item.score?.toDouble(10)?.takeIf { it > 0.0 }?.let { "%.1f".format(it) }
+                val itemId = "${item.apiName}::${item.url}"
                 PosterCard(
                     title = item.name,
                     posterUrl = item.posterUrl,
@@ -525,6 +574,8 @@ fun SectionCarousel(
                     showTitle = showTitle,
                     showRating = showRating,
                     width = posterWidth,
+                    isFavorite = itemId in favoriteIds,
+                    onToggleFavorite = onToggleFavorite?.let { cb -> { cb(item) } },
                     onClick = { onItemClick(item) },
                 )
             }

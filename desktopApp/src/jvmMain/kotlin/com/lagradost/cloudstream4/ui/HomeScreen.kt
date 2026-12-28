@@ -344,6 +344,7 @@ fun HomeScreen(
                             )
                         }
                     } else {
+                        val favoriteIds = librarySnapshot.items.filter { it.isFavorite }.mapTo(hashSetOf()) { it.id }
                         items(sections, key = { it.name }) { section ->
                             val canPaginate = activeProvider.hasMainPage && activeProvider.mainPage.isNotEmpty()
                             SectionCarousel(
@@ -352,6 +353,20 @@ fun HomeScreen(
                                 posterWidth = posterWidth,
                                 showTitle = showTitle,
                                 showRating = showRating,
+                                favoriteIds = favoriteIds,
+                                onToggleFavorite = { item ->
+                                    val id = libraryStore.itemId(item.apiName, item.url)
+                                    val wasFav = id in favoriteIds
+                                    libraryStore.toggleFavorite(
+                                        apiName = item.apiName,
+                                        url = item.url,
+                                        title = item.name,
+                                        type = item.type?.name ?: "Movie",
+                                        posterUrl = item.posterUrl,
+                                        score = item.score?.toDouble(10),
+                                    )
+                                    onNotify(if (wasFav) "Removed from favorites" else "Added to favorites")
+                                },
                                 onItemClick = { item ->
                                     onOpenDetail(item.apiName, item.url, item.name, item.posterUrl)
                                 },

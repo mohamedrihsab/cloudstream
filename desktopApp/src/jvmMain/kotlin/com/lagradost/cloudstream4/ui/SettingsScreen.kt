@@ -106,6 +106,7 @@ fun SettingsScreen(
     var reduceMotion by remember { mutableStateOf(desktopPrefs.reduceMotion.get()) }
     var pauseLearning by remember { mutableStateOf(desktopPrefs.pauseTasteLearning.get()) }
     var incognitoSearch by remember { mutableStateOf(desktopPrefs.incognitoSearch.get()) }
+    var privateMode by remember { mutableStateOf(desktopPrefs.privateMode.get()) }
     val listState = rememberLazyListState()
 
     val preferredMedia by settings.provider.preferredMedia.changes()
@@ -353,6 +354,18 @@ fun SettingsScreen(
                     onCheckedChanged = {
                         incognitoSearch = it
                         desktopPrefs.incognitoSearch.set(it)
+                    },
+                )
+            }
+            item {
+                SwitchPreferenceWidget(
+                    title = "App-Wide Private Mode",
+                    subtitle = "Pause saving watch history, playback progress, searches & local taste learning everywhere",
+                    checked = privateMode,
+                    onCheckedChanged = {
+                        privateMode = it
+                        desktopPrefs.privateMode.set(it)
+                        onNotify(if (it) "Private Mode ON" else "Private Mode OFF")
                     },
                 )
             }

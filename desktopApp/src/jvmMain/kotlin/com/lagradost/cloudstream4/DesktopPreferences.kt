@@ -43,6 +43,7 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
     val compactSidebar: PreferenceData<Boolean> = store.getBoolean("desktop_compact_sidebar", false)
     val pauseTasteLearning: PreferenceData<Boolean> = store.getBoolean("desktop_pause_taste_learning", false)
     val incognitoSearch: PreferenceData<Boolean> = store.getBoolean("desktop_incognito_search", false)
+    val privateMode: PreferenceData<Boolean> = store.getBoolean("desktop_private_mode", false)
 
     val playerKindChanges: Flow<String> get() = playerKind.changes()
 
@@ -91,6 +92,7 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
             "desktop_compact_sidebar",
             "desktop_pause_taste_learning",
             "desktop_incognito_search",
+            "desktop_private_mode",
             "desktop_player_preload_next",
             "auto_update_plugins",
             "enable_nsfw_on_providers_key",

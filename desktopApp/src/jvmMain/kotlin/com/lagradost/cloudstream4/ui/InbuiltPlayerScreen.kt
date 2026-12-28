@@ -171,6 +171,7 @@ fun InbuiltPlayerScreen(
     val preloadSeconds = remember { desktopPrefs.playerPreloadSeconds.get().coerceIn(5, 60) }
 
     fun saveProgressNow(pos: Long, dur: Long) {
+        if (desktopPrefs.privateMode.get()) return
         if (pos <= 0L && dur <= 0L) return
         val epKey = session.episodes.getOrNull(session.currentEpisodeIndex)?.let(DetailPlaybackUtils::episodeKey)
         libraryStore.updatePlaybackProgress(
