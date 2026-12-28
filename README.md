@@ -15,6 +15,7 @@
 | **Windows (x64)** | [CloudStream-4.9.2.msi](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.2/CloudStream-4.9.2.msi) (MSI Installer) | Early Stage (Pre-release) |
 | **Android (Upstream)** | [app-prerelease-release.apk](https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk) | Official upstream release |
 
+### Official Cloudstream Downloads
 <p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src=".github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width=430/></a></p>
 
 [![Discord](https://invidget.switchblade.xyz/5Hus6fM)](https://discord.gg/5Hus6fM)
