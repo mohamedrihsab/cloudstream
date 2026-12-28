@@ -1,5 +1,12 @@
 package com.lagradost.cloudstream4.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -177,23 +184,30 @@ fun ForYouScreen(
             },
         )
 
-        if (uiState.showTasteDetails) {
-            TasteBreakdownCard(
-                profile = liveProfile,
-                mutedGenres = tasteSnapshot.mutedGenres,
-                mutedActors = tasteSnapshot.mutedActors,
-                onToggleMuteGenre = { genre ->
-                    tasteStore.toggleMutedGenre(genre)
-                    uiState.refreshCount++
-                },
-                onToggleMuteActor = { actor ->
-                    tasteStore.toggleMutedActor(actor)
-                    uiState.refreshCount++
-                },
-                onResetProfile = { showResetDialog = true },
-                modifier = Modifier.padding(horizontal = DesktopTokens.PageGutter),
-            )
-            Spacer(Modifier.height(12.dp))
+        val reduceMotion = LocalReduceMotion.current
+        AnimatedVisibility(
+            visible = uiState.showTasteDetails,
+            enter = if (reduceMotion) EnterTransition.None else fadeIn() + expandVertically(),
+            exit = if (reduceMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+        ) {
+            Column {
+                TasteBreakdownCard(
+                    profile = liveProfile,
+                    mutedGenres = tasteSnapshot.mutedGenres,
+                    mutedActors = tasteSnapshot.mutedActors,
+                    onToggleMuteGenre = { genre ->
+                        tasteStore.toggleMutedGenre(genre)
+                        uiState.refreshCount++
+                    },
+                    onToggleMuteActor = { actor ->
+                        tasteStore.toggleMutedActor(actor)
+                        uiState.refreshCount++
+                    },
+                    onResetProfile = { showResetDialog = true },
+                    modifier = Modifier.padding(horizontal = DesktopTokens.PageGutter),
+                )
+                Spacer(Modifier.height(12.dp))
+            }
         }
 
         when (val state = uiState.feedState) {

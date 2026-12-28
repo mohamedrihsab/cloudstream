@@ -1,5 +1,12 @@
 package com.lagradost.cloudstream4.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +91,7 @@ class SearchUiStateHolder(initialGrouped: Boolean) {
     var collapsedProviders by mutableStateOf<Set<String>>(emptySet())
     var expandedGridProviders by mutableStateOf<Set<String>>(emptySet())
     var activeJob by mutableStateOf<Job?>(null)
+    var pendingAutoSearchQuery by mutableStateOf<String?>(null)
     val groupedListState = androidx.compose.foundation.lazy.LazyListState()
     val flatGridState = androidx.compose.foundation.lazy.grid.LazyGridState()
 
@@ -144,6 +152,7 @@ fun SearchScreen(
     val showTitle = settings.ui.posterShowTitle.get()
     val showRating = settings.ui.posterShowRating.get()
     val timeoutMs = (desktopPrefs.searchTimeoutSeconds.get().coerceIn(3, 60)) * 1000L
+    val reduceMotion = LocalReduceMotion.current
 
     LaunchedEffect(focusSignal) {
         runCatching { focusRequester.requestFocus() }
@@ -181,6 +190,14 @@ fun SearchScreen(
             ).collect { update ->
                 uiState.snapshot = update
             }
+        }
+    }
+
+    LaunchedEffect(uiState.pendingAutoSearchQuery) {
+        val pending = uiState.pendingAutoSearchQuery
+        if (!pending.isNullOrBlank()) {
+            uiState.pendingAutoSearchQuery = null
+            executeSearch(pending)
         }
     }
 
@@ -270,13 +287,22 @@ fun SearchScreen(
         )
 
         val currentSnapshot = uiState.snapshot
-        if (currentSnapshot != null && (currentSnapshot.isRunning || currentSnapshot.completedProviders < currentSnapshot.totalProviders)) {
-            Spacer(Modifier.height(8.dp))
-            SearchProgressBanner(
-                snapshot = currentSnapshot,
-                matchedCount = flatResults.size,
-                onCancel = { uiState.cancel() },
-            )
+        val showProgress = currentSnapshot != null && (currentSnapshot.isRunning || currentSnapshot.completedProviders < currentSnapshot.totalProviders)
+        AnimatedVisibility(
+            visible = showProgress,
+            enter = if (reduceMotion) EnterTransition.None else fadeIn() + expandVertically(),
+            exit = if (reduceMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+        ) {
+            if (currentSnapshot != null) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    SearchProgressBanner(
+                        snapshot = currentSnapshot,
+                        matchedCount = flatResults.size,
+                        onCancel = { uiState.cancel() },
+                    )
+                }
+            }
         }
 
         if (librarySnapshot.searchHistory.isNotEmpty() && uiState.submittedQuery.isBlank() && currentSnapshot == null) {
@@ -736,49 +762,56 @@ private fun ProviderResultSection(
             }
         }
 
-        if (!collapsed) {
-            Spacer(Modifier.height(10.dp))
-            if (expandedGrid) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = DesktopTokens.PageGutter),
-                    horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
-                    verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
-                ) {
-                    group.items.forEach { item ->
-                        SearchPosterCard(
-                            item = item,
-                            showTitle = showTitle,
-                            showRating = showRating,
-                            showSubtitle = false,
-                            width = posterSize,
-                            onClick = { onOpenDetail(item.apiName, item.url, item.name, item.posterUrl) },
-                        )
-                    }
-                }
-            } else {
-                LazyRow(
-                    state = rowState,
-                    contentPadding = PaddingValues(horizontal = DesktopTokens.PageGutter),
-                    horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
-                    modifier = Modifier.desktopHorizontalWheelScroll(rowState, scope, captureVerticalWheel = false),
-                ) {
-                    items(group.items, key = { "${it.apiName}::${it.url}" }) { item ->
-                        SearchPosterCard(
-                            item = item,
-                            showTitle = showTitle,
-                            showRating = showRating,
-                            showSubtitle = false,
-                            width = posterSize,
-                            onClick = { onOpenDetail(item.apiName, item.url, item.name, item.posterUrl) },
-                        )
-                    }
-                }
-                if (group.items.size > 4) {
-                    Spacer(Modifier.height(6.dp))
-                    DesktopHorizontalScrollbar(
-                        listState = rowState,
+        val reduceMotion = LocalReduceMotion.current
+        AnimatedVisibility(
+            visible = !collapsed,
+            enter = if (reduceMotion) EnterTransition.None else fadeIn() + expandVertically(),
+            exit = if (reduceMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+        ) {
+            Column {
+                Spacer(Modifier.height(10.dp))
+                if (expandedGrid) {
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = DesktopTokens.PageGutter),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+                        verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+                    ) {
+                        group.items.forEach { item ->
+                            SearchPosterCard(
+                                item = item,
+                                showTitle = showTitle,
+                                showRating = showRating,
+                                showSubtitle = false,
+                                width = posterSize,
+                                onClick = { onOpenDetail(item.apiName, item.url, item.name, item.posterUrl) },
+                            )
+                        }
+                    }
+                } else {
+                    LazyRow(
+                        state = rowState,
+                        contentPadding = PaddingValues(horizontal = DesktopTokens.PageGutter),
+                        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+                        modifier = Modifier.desktopHorizontalWheelScroll(rowState, scope, captureVerticalWheel = false),
+                    ) {
+                        items(group.items, key = { "${it.apiName}::${it.url}" }) { item ->
+                            SearchPosterCard(
+                                item = item,
+                                showTitle = showTitle,
+                                showRating = showRating,
+                                showSubtitle = false,
+                                width = posterSize,
+                                onClick = { onOpenDetail(item.apiName, item.url, item.name, item.posterUrl) },
+                            )
+                        }
+                    }
+                    if (group.items.size > 4) {
+                        Spacer(Modifier.height(6.dp))
+                        DesktopHorizontalScrollbar(
+                            listState = rowState,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = DesktopTokens.PageGutter),
+                        )
+                    }
                 }
             }
         }

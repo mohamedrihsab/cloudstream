@@ -1,8 +1,17 @@
 package com.lagradost.cloudstream4.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
@@ -35,6 +44,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,12 +65,14 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -75,9 +87,11 @@ import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_chevron_left
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_chevron_right
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_movie
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_play
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_star
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_warning
 import com.lagradost.cloudstream4.player.PlaybackRequest
+import com.lagradost.cloudstream4.setPlainText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
@@ -123,100 +137,156 @@ fun PosterCard(
     width: Dp? = 168.dp,
     onClick: () -> Unit,
 ) {
+    val reduceMotion = LocalReduceMotion.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
+
     val borderColor by animateColorAsState(
         targetValue = if (isHovered) {
             MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.outlineVariant
         },
-        animationSpec = tween(durationMillis = DesktopTokens.HoverTransitionMs),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else DesktopTokens.HoverTransitionMs),
+        label = "posterBorderColor",
     )
+    val hoverScale by animateFloatAsState(
+        targetValue = if (isHovered && !reduceMotion) 1.024f else 1.0f,
+        animationSpec = if (reduceMotion) {
+            tween(0)
+        } else {
+            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+        },
+        label = "posterHoverScale",
+    )
+    val playAlpha by animateFloatAsState(
+        targetValue = if (isHovered) 1.0f else 0.0f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else DesktopTokens.HoverTransitionMs),
+        label = "posterPlayAlpha",
+    )
+
     val cardModifier = if (width != null) modifier.width(width) else modifier.fillMaxWidth()
 
-    Surface(
-        modifier = cardModifier
-            .clip(RoundedCornerShape(DesktopTokens.RadiusCard))
-            .pointerHoverIcon(PointerIcon.Hand)
-            .hoverable(interactionSource)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-        shape = RoundedCornerShape(DesktopTokens.RadiusCard),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(DesktopTokens.BorderWidth, borderColor),
+    ContextMenuArea(
+        items = {
+            listOf(
+                ContextMenuItem("Open Details") { onClick() },
+                ContextMenuItem("Copy Title") {
+                    scope.launch { runCatching { clipboard.setPlainText("Title", title) } }
+                },
+            )
+        },
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(2f / 3f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-                if (!posterUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = posterUrl,
-                        contentDescription = title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(
-                        painter = painterResource(Res.drawable.ic_movie),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(36.dp).align(Alignment.Center),
-                    )
+        Surface(
+            modifier = cardModifier
+                .graphicsLayer {
+                    scaleX = hoverScale
+                    scaleY = hoverScale
+                }
+                .clip(RoundedCornerShape(DesktopTokens.RadiusCard))
+                .pointerHoverIcon(PointerIcon.Hand)
+                .hoverable(interactionSource)
+                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+            shape = RoundedCornerShape(DesktopTokens.RadiusCard),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(DesktopTokens.BorderWidth, borderColor),
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(2f / 3f)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    if (!posterUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = posterUrl,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_movie),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(36.dp).align(Alignment.Center),
+                        )
+                    }
+
+                    if (!badge.isNullOrBlank()) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                            shape = RoundedCornerShape(DesktopTokens.RadiusSmall),
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+
+                    if (showRating && !scoreText.isNullOrBlank()) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                            shape = RoundedCornerShape(DesktopTokens.RadiusSmall),
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                        ) {
+                            RatingLabel(
+                                scoreText = scoreText,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+
+                    if (playAlpha > 0.01f) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .size(30.dp)
+                                .graphicsLayer { alpha = playAlpha },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(Res.drawable.ic_play),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
                 }
 
-                if (!badge.isNullOrBlank()) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
-                        shape = RoundedCornerShape(DesktopTokens.RadiusSmall),
-                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
-                    ) {
+                if (showTitle) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = DesktopTokens.Space2)) {
                         Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onBackground,
+                            text = title,
+                            style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-
-                if (showRating && !scoreText.isNullOrBlank()) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
-                        shape = RoundedCornerShape(DesktopTokens.RadiusSmall),
-                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
-                    ) {
-                        RatingLabel(
-                            scoreText = scoreText,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-
-            if (showTitle) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = DesktopTokens.Space2)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!subtitle.isNullOrBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (!subtitle.isNullOrBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -230,6 +300,23 @@ fun LoadingPosterGrid(
     itemCount: Int = 12,
     modifier: Modifier = Modifier,
 ) {
+    val reduceMotion = LocalReduceMotion.current
+    val pulseAlpha = if (reduceMotion) {
+        0.55f
+    } else {
+        val transition = rememberInfiniteTransition(label = "skeletonPulse")
+        val animated by transition.animateFloat(
+            initialValue = 0.42f,
+            targetValue = 0.78f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "skeletonAlpha",
+        )
+        animated
+    }
+
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = posterWidth),
         contentPadding = PaddingValues(horizontal = DesktopTokens.PageGutter, vertical = DesktopTokens.Space3),
@@ -244,15 +331,15 @@ fun LoadingPosterGrid(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(
                     DesktopTokens.BorderWidth,
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    MaterialTheme.colorScheme.outlineVariant,
                 ),
             ) {
-                Column {
+                Column(modifier = Modifier.graphicsLayer { alpha = pulseAlpha }) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(2f / 3f)
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
                     )
                     Column(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
@@ -615,6 +702,7 @@ fun SmallIconActionButton(
     contentDescription: String,
     onClick: () -> Unit,
     tint: Color = MaterialTheme.colorScheme.onBackground,
+    modifier: Modifier = Modifier,
 ) {
     IconButton(
         onClick = onClick,
@@ -622,7 +710,7 @@ fun SmallIconActionButton(
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
             contentColor = tint,
         ),
-        modifier = Modifier
+        modifier = modifier
             .size(36.dp)
             .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
             .pointerHoverIcon(PointerIcon.Hand),

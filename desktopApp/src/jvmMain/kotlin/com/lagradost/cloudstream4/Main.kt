@@ -2,6 +2,7 @@ package com.lagradost.cloudstream4
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -141,10 +142,15 @@ fun main() {
 
             var showSetup by remember { mutableStateOf(!desktopPrefs.hasCompletedSetup.get()) }
             var launchTab by remember { mutableStateOf(com.lagradost.cloudstream4.ui.DesktopRoute.TopLevel.Home) }
+            val reduceMotion by desktopPrefs.reduceMotion.changes()
+                .collectAsState(initial = desktopPrefs.reduceMotion.get())
 
             CloudStreamTheme(mode = themeMode, primaryColor = primaryColor) {
                 com.lagradost.cloudstream4.ui.DesktopThemeEnhancer(mode = themeMode) {
-                    CompositionLocalProvider(LocalFocusOutlineDefault provides false) {
+                    CompositionLocalProvider(
+                        LocalFocusOutlineDefault provides false,
+                        com.lagradost.cloudstream4.ui.LocalReduceMotion provides reduceMotion,
+                    ) {
                         if (showSetup) {
                             com.lagradost.cloudstream4.ui.SetupScreen(
                                 settings = appSettings,
