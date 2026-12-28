@@ -1416,65 +1416,160 @@ object ExtensionsScreen : Screen {
         }
 
         val nextFocusRequester = remember { FocusRequester() }
+        var bulkMode by remember(dialog) { mutableStateOf(false) }
+        var bulkUrls by remember { mutableStateOf("") }
+        var bulkImporting by remember { mutableStateOf(false) }
+        var bulkStatus by remember { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
 
         AlertDialog(
             containerColor = MaterialTheme.colorScheme.background,
             onDismissRequest = {
-                onAction(SetRepositoryDialog(null))
+                if (!bulkImporting) onAction(SetRepositoryDialog(null))
             },
             confirmButton = {
-                WhiteButton(text = stringResource(R.string.add_repository), onClick = {
-                    onAction(DownloadRepositoryWithDialog(url = dialog.url))
-                }, modifier = Modifier.focusRequester(nextFocusRequester))
+                if (bulkMode) {
+                    WhiteButton(
+                        text = if (bulkImporting) "Importing..." else "Import All",
+                        onClick = {
+                            if (bulkImporting) return@WhiteButton
+                            val urls = bulkUrls
+                                .split('\n', '\r', ',', ' ')
+                                .map { it.trim() }
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                            if (urls.isEmpty()) {
+                                bulkStatus = "Paste one or more repository URLs."
+                                return@WhiteButton
+                            }
+                            bulkImporting = true
+                            bulkStatus = "Importing ${urls.size} repository(ies)..."
+                            scope.launch {
+                                var added = 0
+                                var failed = 0
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    for (rawUrl in urls) {
+                                        val res = runCatching {
+                                            AndroidRepositoryManager.getPlugins(
+                                                com.lagradost.cloudstream4.viewmodels.RepositoryInfo(
+                                                    name = rawUrl,
+                                                    url = rawUrl,
+                                                    iconUrl = null,
+                                                    description = null,
+                                                ),
+                                                kotlin.uuid.Uuid.random(),
+                                            )
+                                        }
+                                        if (res.isSuccess) added++ else failed++
+                                    }
+                                }
+                                bulkImporting = false
+                                onAction(com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init)
+                                com.lagradost.cloudstream3.CommonActivity.showToast(
+                                    "Bulk import: $added added, $failed failed",
+                                    android.widget.Toast.LENGTH_LONG,
+                                )
+                                if (added > 0 && failed == 0) {
+                                    onAction(SetRepositoryDialog(null))
+                                } else {
+                                    bulkStatus = "Imported $added, failed $failed."
+                                }
+                            }
+                        },
+                    )
+                } else {
+                    WhiteButton(text = stringResource(R.string.add_repository), onClick = {
+                        onAction(DownloadRepositoryWithDialog(url = dialog.url))
+                    }, modifier = Modifier.focusRequester(nextFocusRequester))
+                }
             },
             dismissButton = {
                 BlackButton(text = stringResource(R.string.cancel), onClick = {
-                    onAction(SetRepositoryDialog(null))
+                    if (!bulkImporting) onAction(SetRepositoryDialog(null))
                 })
             },
             text = {
-                Column {
-                    BlackTextField(
-                        value = dialog.url,
-                        placeHolder = stringResource(R.string.repository_url_hint),
-                        keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Uri),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                onAction(DownloadRepositoryWithDialog(url = dialog.url))
-                            },
-                            onNext = {
-                                nextFocusRequester.requestFocus()
-                            }
-                        ),
-                        singleLine = true
-                    ) { newValue ->
-                        onAction(
-                            SetRepositoryDialog(
-                                dialog.copy(
-                                    url = newValue,
-                                    error = null
-                                )
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.lagradost.cloudstream4.compose.WhiteFilterChip(
+                            selected = !bulkMode,
+                            label = "Single URL",
+                            onClick = { if (!bulkImporting) bulkMode = false },
+                        )
+                        com.lagradost.cloudstream4.compose.WhiteFilterChip(
+                            selected = bulkMode,
+                            label = "Bulk Import",
+                            onClick = { if (!bulkImporting) bulkMode = true },
                         )
                     }
-                    Crossfade(dialog.loading) { loading ->
-                        if (loading) {
-                            Column {
-                                Spacer(modifier = Modifier.height(MaterialTheme.padding.medium))
-                                LinearProgressIndicator(
-                                    modifier = Modifier.width(TextFieldDefaults.MinWidth),
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+
+                    if (bulkMode) {
+                        BlackTextField(
+                            value = bulkUrls,
+                            placeHolder = "Paste repo.json or cloudstreamrepo:// URLs (one per line)",
+                            singleLine = false,
+                            modifier = Modifier.fillMaxWidth().height(120.dp),
+                        ) { newValue ->
+                            bulkUrls = newValue
+                            bulkStatus = null
+                        }
+                        if (bulkImporting) {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            )
+                        }
+                        bulkStatus?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        BlackTextField(
+                            value = dialog.url,
+                            placeHolder = stringResource(R.string.repository_url_hint),
+                            keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Uri),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    onAction(DownloadRepositoryWithDialog(url = dialog.url))
+                                },
+                                onNext = {
+                                    nextFocusRequester.requestFocus()
+                                }
+                            ),
+                            singleLine = true
+                        ) { newValue ->
+                            onAction(
+                                SetRepositoryDialog(
+                                    dialog.copy(
+                                        url = newValue,
+                                        error = null
+                                    )
                                 )
+                            )
+                        }
+                        Crossfade(dialog.loading) { loading ->
+                            if (loading) {
+                                Column {
+                                    Spacer(modifier = Modifier.height(MaterialTheme.padding.medium))
+                                    LinearProgressIndicator(
+                                        modifier = Modifier.width(TextFieldDefaults.MinWidth),
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    )
+                                }
+                            } else {
+                                ErrorButton(dialog.error)
                             }
-                        } else {
-                            ErrorButton(dialog.error)
                         }
                     }
                 }
             },
             title = {
-                Text(text = stringResource(R.string.add_repository))
+                Text(text = if (bulkMode) "Bulk Import Repositories" else stringResource(R.string.add_repository))
             })
     }
 

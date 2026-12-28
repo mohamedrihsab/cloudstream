@@ -185,6 +185,13 @@ object SettingsFragmentScreen : Screen {
             icon = R.drawable.extension_24px,
             subtitle = persistentListOf(R.string.add_repository)
         ),
+        SettingsNavigation(
+            title = R.string.for_you_title,
+            navigation = R.id.global_to_navigation_for_you,
+            screen = null,
+            icon = R.drawable.movie_edit_24px,
+            subtitle = persistentListOf(R.string.for_you_subtitle)
+        ),
     )
 
     @Immutable

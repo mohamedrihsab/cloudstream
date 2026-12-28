@@ -285,6 +285,48 @@ object SettingsGeneralScreen : SearchableSettings {
                     ),
                 )
             ),
+            Preference.PreferenceGroup(
+                title = "On-Device Recommendations & Privacy",
+                preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.TextPreference(
+                        title = "Pause Local Taste Learning",
+                        subtitle = if (com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isLearningPaused(context)) {
+                            "Paused — tap to resume local genre/cast learning"
+                        } else {
+                            "Active (100% on-device) — tap to pause"
+                        },
+                        icon = painterResource(R.drawable.encrypted_24px),
+                        onClick = {
+                            val next = !com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isLearningPaused(context)
+                            com.lagradost.cloudstream3.recommendations.AndroidTasteStore.setLearningPaused(context, next)
+                            showToast(if (next) "Taste learning paused" else "Taste learning resumed")
+                        }
+                    ),
+                    Preference.PreferenceItem.TextPreference(
+                        title = "Private Search (Incognito)",
+                        subtitle = if (com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(context)) {
+                            "Enabled — searches are not saved to history"
+                        } else {
+                            "Disabled — tap to enable private search"
+                        },
+                        icon = painterResource(R.drawable.search_icon),
+                        onClick = {
+                            val next = !com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(context)
+                            com.lagradost.cloudstream3.recommendations.AndroidTasteStore.setIncognitoSearch(context, next)
+                            showToast(if (next) "Private search enabled" else "Private search disabled")
+                        }
+                    ),
+                    Preference.PreferenceItem.TextPreference(
+                        title = "Reset Local Taste Profile",
+                        subtitle = "Clear locally learned genre, actor, and era weights",
+                        icon = painterResource(R.drawable.movie_edit_24px),
+                        onClick = {
+                            com.lagradost.cloudstream3.recommendations.AndroidTasteStore.getInstance(context).clearAll()
+                            showToast("Local taste profile cleared")
+                        }
+                    ),
+                )
+            ),
             Preference.PreferenceItem.TextPreference(
                 title = stringResource(R.string.benene),
                 subtitle = if (bananas == 0) {
