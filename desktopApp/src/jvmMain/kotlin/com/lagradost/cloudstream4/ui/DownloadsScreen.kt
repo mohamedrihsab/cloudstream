@@ -61,6 +61,18 @@ fun DownloadsScreen(
             title = "Downloads",
             subtitle = "Saving to ${downloadDir.absolutePath}",
             actions = {
+                if (tasks.any { it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Queued }) {
+                    BlackButton(
+                        text = "Pause All",
+                        onClick = { downloadManager.pauseAll() },
+                    )
+                }
+                if (tasks.any { it.status == DownloadStatus.Paused }) {
+                    BlackButton(
+                        text = "Resume All",
+                        onClick = { downloadManager.resumeAll() },
+                    )
+                }
                 BlackButton(
                     text = "Open Folder",
                     onClick = { DesktopPaths.revealInFileManager(downloadDir) },
@@ -90,25 +102,36 @@ fun DownloadsScreen(
                 modifier = Modifier.weight(1f),
             )
         } else {
-            LazyColumn(
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(tasks, key = { it.id }) { task ->
-                    DownloadTaskCard(
-                        task = task,
-                        onCancel = { downloadManager.cancel(task.id) },
-                        onOpenFile = {
-                            if (!DesktopPaths.openFile(File(task.outputPath))) {
-                                onNotify("Could not open downloaded file")
-                            }
-                        },
-                        onRevealFolder = { DesktopPaths.revealInFileManager(File(task.outputPath)) },
-                        onRetry = { downloadManager.retry(task.id) },
-                        onRemove = { downloadManager.remove(task.id, deleteFile = false) },
-                    )
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            androidx.compose.foundation.layout.Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+                ) {
+                    items(tasks, key = { it.id }) { task ->
+                        DownloadTaskCard(
+                            task = task,
+                            onPause = { downloadManager.pause(task.id) },
+                            onResume = { downloadManager.resume(task.id) },
+                            onPrioritize = { downloadManager.moveToFront(task.id) },
+                            onCancel = { downloadManager.cancel(task.id) },
+                            onOpenFile = {
+                                if (!DesktopPaths.openFile(File(task.outputPath))) {
+                                    onNotify("Could not open downloaded file")
+                                }
+                            },
+                            onRevealFolder = { DesktopPaths.revealInFileManager(File(task.outputPath)) },
+                            onRetry = { downloadManager.retry(task.id) },
+                            onRemove = { downloadManager.remove(task.id, deleteFile = false) },
+                        )
+                    }
                 }
+                DesktopVerticalScrollbar(
+                    listState = listState,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
             }
         }
     }
@@ -174,6 +197,9 @@ fun DownloadsScreen(
 @Composable
 private fun DownloadTaskCard(
     task: com.lagradost.cloudstream4.data.DownloadTask,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onPrioritize: () -> Unit,
     onCancel: () -> Unit,
     onOpenFile: () -> Unit,
     onRevealFolder: () -> Unit,
@@ -217,26 +243,28 @@ private fun DownloadTaskCard(
                     containerColor = when (task.status) {
                         DownloadStatus.Completed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
                         DownloadStatus.Failed -> MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
+                        DownloadStatus.Paused -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f)
                         else -> MaterialTheme.colorScheme.surfaceVariant
                     },
                     contentColor = when (task.status) {
                         DownloadStatus.Completed -> MaterialTheme.colorScheme.primary
                         DownloadStatus.Failed -> MaterialTheme.colorScheme.error
+                        DownloadStatus.Paused -> MaterialTheme.colorScheme.tertiary
                         else -> MaterialTheme.colorScheme.onBackground
                     },
                 )
             }
 
-            if (task.status == DownloadStatus.Downloading || task.status == DownloadStatus.Queued) {
+            if (task.status == DownloadStatus.Downloading || task.status == DownloadStatus.Queued || task.status == DownloadStatus.Paused) {
                 val progress = computeDownloadProgress(task)
                 if (progress != null) {
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth().height(6.dp),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (task.status == DownloadStatus.Paused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     )
-                } else {
+                } else if (task.status != DownloadStatus.Paused) {
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth().height(6.dp),
                         color = MaterialTheme.colorScheme.primary,
@@ -266,6 +294,9 @@ private fun DownloadTaskCard(
                 )
                 DownloadTaskActions(
                     status = task.status,
+                    onPause = onPause,
+                    onResume = onResume,
+                    onPrioritize = onPrioritize,
                     onCancel = onCancel,
                     onOpenFile = onOpenFile,
                     onRevealFolder = onRevealFolder,
@@ -305,6 +336,9 @@ private fun formatDownloadStats(task: com.lagradost.cloudstream4.data.DownloadTa
 @Composable
 private fun DownloadTaskActions(
     status: DownloadStatus,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onPrioritize: () -> Unit,
     onCancel: () -> Unit,
     onOpenFile: () -> Unit,
     onRevealFolder: () -> Unit,
@@ -313,13 +347,27 @@ private fun DownloadTaskActions(
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         when (status) {
-            DownloadStatus.Downloading, DownloadStatus.Queued -> BlackButton(text = "Cancel", onClick = onCancel)
+            DownloadStatus.Downloading -> {
+                BlackButton(text = "Pause", onClick = onPause)
+                BlackButton(text = "Cancel", onClick = onCancel)
+            }
+            DownloadStatus.Queued -> {
+                BlackButton(text = "Top", onClick = onPrioritize)
+                BlackButton(text = "Pause", onClick = onPause)
+                BlackButton(text = "Cancel", onClick = onCancel)
+            }
+            DownloadStatus.Paused -> {
+                BlackButton(text = "Resume", onClick = onResume)
+                SmallIconActionButton(icon = Res.drawable.ic_replay, contentDescription = "Restart", onClick = onRetry)
+            }
             DownloadStatus.Completed -> {
                 SmallIconActionButton(icon = Res.drawable.ic_play, contentDescription = "Open file", onClick = onOpenFile)
                 SmallIconActionButton(icon = Res.drawable.ic_folder_open, contentDescription = "Show in folder", onClick = onRevealFolder)
             }
-            DownloadStatus.Failed, DownloadStatus.Cancelled ->
-                SmallIconActionButton(icon = Res.drawable.ic_replay, contentDescription = "Retry", onClick = onRetry)
+            DownloadStatus.Failed, DownloadStatus.Cancelled -> {
+                BlackButton(text = "Resume", onClick = onResume)
+                SmallIconActionButton(icon = Res.drawable.ic_replay, contentDescription = "Restart", onClick = onRetry)
+            }
         }
         SmallIconActionButton(icon = Res.drawable.ic_delete, contentDescription = "Remove", onClick = onRemove)
     }

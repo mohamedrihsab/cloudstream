@@ -1,8 +1,13 @@
 package com.lagradost.cloudstream4.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.HorizontalScrollbar
-import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,7 +29,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,7 +38,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -77,6 +80,35 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 
+@androidx.compose.runtime.Stable
+class SearchUiStateHolder(initialGrouped: Boolean) {
+    var query by mutableStateOf("")
+    var submittedQuery by mutableStateOf("")
+    var selectedProviders by mutableStateOf<Set<String>>(emptySet())
+    var selectedType by mutableStateOf<TvType?>(null)
+    var groupByProvider by mutableStateOf(initialGrouped)
+    var snapshot by mutableStateOf<SearchProgressSnapshot?>(null)
+    var collapsedProviders by mutableStateOf<Set<String>>(emptySet())
+    var expandedGridProviders by mutableStateOf<Set<String>>(emptySet())
+    var activeJob by mutableStateOf<Job?>(null)
+    var pendingAutoSearchQuery by mutableStateOf<String?>(null)
+    val groupedListState = androidx.compose.foundation.lazy.LazyListState()
+    val flatGridState = androidx.compose.foundation.lazy.grid.LazyGridState()
+
+    fun cancel() {
+        activeJob?.cancel()
+        activeJob = null
+        snapshot = snapshot?.copy(isRunning = false)
+    }
+
+    fun clear() {
+        cancel()
+        query = ""
+        submittedQuery = ""
+        snapshot = null
+    }
+}
+
 @Composable
 fun SearchScreen(
     registry: DesktopProviderRegistry,
@@ -84,6 +116,10 @@ fun SearchScreen(
     settings: AppSettings,
     desktopPrefs: DesktopPreferences,
     focusSignal: Int,
+    uiState: SearchUiStateHolder = remember {
+        SearchUiStateHolder(desktopPrefs.searchGroupedByProvider.get())
+    },
+    searchScope: kotlinx.coroutines.CoroutineScope = rememberCoroutineScope(),
     onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
 ) {
     val allProviders by registry.providers.collectAsState()
@@ -108,93 +144,84 @@ fun SearchScreen(
     }
 
     val librarySnapshot by libraryStore.snapshot.collectAsState()
-    val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
-
-    var query by remember { mutableStateOf("") }
-    var submittedQuery by remember { mutableStateOf("") }
-    var selectedProviders by remember { mutableStateOf<Set<String>>(emptySet()) } // empty = all
-    var selectedType by remember { mutableStateOf<TvType?>(null) }
-    var groupByProvider by remember { mutableStateOf(desktopPrefs.searchGroupedByProvider.get()) }
     var showPickerDialog by remember { mutableStateOf(false) }
-    var snapshot by remember { mutableStateOf<SearchProgressSnapshot?>(null) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
-
-    var collapsedProviders by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var expandedGridProviders by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var incognito by remember { mutableStateOf(desktopPrefs.incognitoSearch.get()) }
 
     val posterSize = desktopPrefs.gridPosterSizeDp.get().coerceIn(120, 240).dp
     val showTitle = settings.ui.posterShowTitle.get()
     val showRating = settings.ui.posterShowRating.get()
     val timeoutMs = (desktopPrefs.searchTimeoutSeconds.get().coerceIn(3, 60)) * 1000L
+    val reduceMotion = LocalReduceMotion.current
 
     LaunchedEffect(focusSignal) {
         runCatching { focusRequester.requestFocus() }
     }
-    DisposableEffect(Unit) {
-        onDispose { activeJob?.cancel() }
-    }
     LaunchedEffect(nsfwEnabled) {
-        if (!nsfwEnabled && selectedType == TvType.NSFW) {
-            selectedType = null
+        if (!nsfwEnabled && uiState.selectedType == TvType.NSFW) {
+            uiState.selectedType = null
         }
         val visibleNames = visibleProviders.mapTo(hashSetOf()) { it.name }
-        if (selectedProviders.any { it !in visibleNames }) {
-            selectedProviders = selectedProviders.filterTo(linkedSetOf()) { it in visibleNames }
+        if (uiState.selectedProviders.any { it !in visibleNames }) {
+            uiState.selectedProviders = uiState.selectedProviders.filterTo(linkedSetOf()) { it in visibleNames }
         }
-    }
-
-    fun cancelSearch() {
-        activeJob?.cancel()
-        activeJob = null
-        snapshot = snapshot?.copy(isRunning = false)
     }
 
     fun executeSearch(targetQuery: String, providerOverride: Set<String>? = null) {
         val trimmed = targetQuery.trim()
         if (trimmed.isEmpty()) return
-        val activeSelection = providerOverride ?: selectedProviders
+        val activeSelection = providerOverride ?: uiState.selectedProviders
         if (providerOverride != null) {
-            selectedProviders = providerOverride
+            uiState.selectedProviders = providerOverride
         }
-        activeJob?.cancel()
-        query = trimmed
-        submittedQuery = trimmed
-        libraryStore.addSearchQuery(trimmed)
+        uiState.activeJob?.cancel()
+        uiState.query = trimmed
+        uiState.submittedQuery = trimmed
+        if (!incognito) {
+            libraryStore.addSearchQuery(trimmed)
+        }
         val targets = visibleProviders.filter { activeSelection.isEmpty() || it.name in activeSelection }
-        activeJob = scope.launch {
+        uiState.activeJob = searchScope.launch {
             SearchCoordinator.searchIncremental(
                 targetProviders = targets,
                 query = trimmed,
                 timeoutMs = timeoutMs,
                 nsfwEnabled = nsfwEnabled,
             ).collect { update ->
-                snapshot = update
+                uiState.snapshot = update
             }
         }
     }
 
-    val matchedGroups = remember(snapshot, selectedProviders, selectedType, nsfwEnabled) {
-        SearchCoordinator.matchedGroups(snapshot, selectedProviders, selectedType, nsfwEnabled)
+    LaunchedEffect(uiState.pendingAutoSearchQuery) {
+        val pending = uiState.pendingAutoSearchQuery
+        if (!pending.isNullOrBlank()) {
+            uiState.pendingAutoSearchQuery = null
+            executeSearch(pending)
+        }
+    }
+
+    val matchedGroups = remember(uiState.snapshot, uiState.selectedProviders, uiState.selectedType, nsfwEnabled) {
+        SearchCoordinator.matchedGroups(uiState.snapshot, uiState.selectedProviders, uiState.selectedType, nsfwEnabled)
     }
     val flatResults = remember(matchedGroups) {
         SearchCoordinator.flatItems(matchedGroups)
     }
-    val (timedOut, failed, empty) = remember(snapshot) {
-        SearchCoordinator.summaryBuckets(snapshot)
+    val (timedOut, failed, empty) = remember(uiState.snapshot) {
+        SearchCoordinator.summaryBuckets(uiState.snapshot)
     }
 
     if (showPickerDialog) {
         ProviderPickerDialog(
             title = "Select Search Providers",
             providers = visibleProviders,
-            selectedNames = selectedProviders,
+            selectedNames = uiState.selectedProviders,
             multiSelect = true,
             onDismiss = { showPickerDialog = false },
             onConfirmMulti = { picked ->
-                selectedProviders = picked
-                if (submittedQuery.isNotBlank()) {
-                    executeSearch(submittedQuery, providerOverride = picked)
+                uiState.selectedProviders = picked
+                if (uiState.submittedQuery.isNotBlank()) {
+                    executeSearch(uiState.submittedQuery, providerOverride = picked)
                 }
             },
         )
@@ -203,12 +230,24 @@ fun SearchScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         PageHeader(
             title = "Search",
-            subtitle = buildSearchSubtitle(visibleProviders.size, selectedProviders.size, submittedQuery, matchedGroups, flatResults.size, nsfwEnabled),
+            subtitle = buildSearchSubtitle(
+                visibleProviders.size,
+                uiState.selectedProviders.size,
+                uiState.submittedQuery,
+                matchedGroups,
+                flatResults.size,
+                nsfwEnabled,
+            ),
             actions = {
+                WhiteFilterChip(
+                    selected = incognito,
+                    label = if (incognito) "Private Search" else "Save History",
+                    onClick = { incognito = !incognito },
+                )
                 ViewModeToggle(
-                    grouped = groupByProvider,
+                    grouped = uiState.groupByProvider,
                     onChange = { grouped ->
-                        groupByProvider = grouped
+                        uiState.groupByProvider = grouped
                         desktopPrefs.searchGroupedByProvider.set(grouped)
                     },
                 )
@@ -216,49 +255,57 @@ fun SearchScreen(
         )
 
         SearchBarRow(
-            query = query,
-            isRunning = snapshot?.isRunning == true,
-            hasContent = query.isNotEmpty() || snapshot != null,
+            query = uiState.query,
+            isRunning = uiState.snapshot?.isRunning == true,
+            hasContent = uiState.query.isNotEmpty() || uiState.snapshot != null,
             focusRequester = focusRequester,
-            onQueryChange = { query = it },
-            onSearch = { executeSearch(query) },
-            onCancel = ::cancelSearch,
-            onClear = {
-                cancelSearch()
-                query = ""
-                submittedQuery = ""
-                snapshot = null
-            },
+            onQueryChange = { uiState.query = it },
+            onSearch = { executeSearch(uiState.query) },
+            onCancel = { uiState.cancel() },
+            onClear = { uiState.clear() },
         )
 
         Spacer(Modifier.height(10.dp))
 
         DesktopProviderChipStrip(
             providers = visibleProviders,
-            selectedProviders = selectedProviders,
+            selectedProviders = uiState.selectedProviders,
             availableTypes = availableTypes,
-            selectedType = selectedType,
-            onClearProviders = { selectedProviders = emptySet() },
+            selectedType = uiState.selectedType,
+            onClearProviders = { uiState.selectedProviders = emptySet() },
             onToggleProvider = { name ->
-                selectedProviders = if (name in selectedProviders) selectedProviders - name else selectedProviders + name
+                uiState.selectedProviders = if (name in uiState.selectedProviders) {
+                    uiState.selectedProviders - name
+                } else {
+                    uiState.selectedProviders + name
+                }
             },
             onToggleType = { type ->
-                selectedType = if (selectedType == type) null else type
+                uiState.selectedType = if (uiState.selectedType == type) null else type
             },
             onOpenPicker = { showPickerDialog = true },
         )
 
-        val currentSnapshot = snapshot
-        if (currentSnapshot != null && (currentSnapshot.isRunning || currentSnapshot.completedProviders < currentSnapshot.totalProviders)) {
-            Spacer(Modifier.height(8.dp))
-            SearchProgressBanner(
-                snapshot = currentSnapshot,
-                matchedCount = flatResults.size,
-                onCancel = ::cancelSearch,
-            )
+        val currentSnapshot = uiState.snapshot
+        val showProgress = currentSnapshot != null && (currentSnapshot.isRunning || currentSnapshot.completedProviders < currentSnapshot.totalProviders)
+        AnimatedVisibility(
+            visible = showProgress,
+            enter = if (reduceMotion) EnterTransition.None else fadeIn() + expandVertically(),
+            exit = if (reduceMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+        ) {
+            if (currentSnapshot != null) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    SearchProgressBanner(
+                        snapshot = currentSnapshot,
+                        matchedCount = flatResults.size,
+                        onCancel = { uiState.cancel() },
+                    )
+                }
+            }
         }
 
-        if (librarySnapshot.searchHistory.isNotEmpty() && submittedQuery.isBlank() && currentSnapshot == null) {
+        if (librarySnapshot.searchHistory.isNotEmpty() && uiState.submittedQuery.isBlank() && currentSnapshot == null) {
             Spacer(Modifier.height(12.dp))
             RecentSearchesRow(
                 history = librarySnapshot.searchHistory,
@@ -270,26 +317,36 @@ fun SearchScreen(
         Spacer(Modifier.height(10.dp))
 
         SearchResultsContent(
-            submittedQuery = submittedQuery,
+            submittedQuery = uiState.submittedQuery,
             snapshot = currentSnapshot,
             matchedGroups = matchedGroups,
             flatResults = flatResults,
             timedOut = timedOut,
             failed = failed,
             empty = empty,
-            groupByProvider = groupByProvider,
+            groupByProvider = uiState.groupByProvider,
             posterSize = posterSize,
             showTitle = showTitle,
             showRating = showRating,
-            collapsedProviders = collapsedProviders,
-            expandedGridProviders = expandedGridProviders,
+            collapsedProviders = uiState.collapsedProviders,
+            expandedGridProviders = uiState.expandedGridProviders,
+            groupedListState = uiState.groupedListState,
+            flatGridState = uiState.flatGridState,
             onToggleCollapse = { name ->
-                collapsedProviders = if (name in collapsedProviders) collapsedProviders - name else collapsedProviders + name
+                uiState.collapsedProviders = if (name in uiState.collapsedProviders) {
+                    uiState.collapsedProviders - name
+                } else {
+                    uiState.collapsedProviders + name
+                }
             },
             onToggleGrid = { name ->
-                expandedGridProviders = if (name in expandedGridProviders) expandedGridProviders - name else expandedGridProviders + name
+                uiState.expandedGridProviders = if (name in uiState.expandedGridProviders) {
+                    uiState.expandedGridProviders - name
+                } else {
+                    uiState.expandedGridProviders + name
+                }
             },
-            onSearchOnlyProvider = { name -> executeSearch(submittedQuery, providerOverride = setOf(name)) },
+            onSearchOnlyProvider = { name -> executeSearch(uiState.submittedQuery, providerOverride = setOf(name)) },
             onOpenDetail = onOpenDetail,
             modifier = Modifier.weight(1f),
         )
@@ -471,6 +528,8 @@ private fun SearchResultsContent(
     showRating: Boolean,
     collapsedProviders: Set<String>,
     expandedGridProviders: Set<String>,
+    groupedListState: androidx.compose.foundation.lazy.LazyListState,
+    flatGridState: androidx.compose.foundation.lazy.grid.LazyGridState,
     onToggleCollapse: (String) -> Unit,
     onToggleGrid: (String) -> Unit,
     onSearchOnlyProvider: (String) -> Unit,
@@ -515,6 +574,7 @@ private fun SearchResultsContent(
             showRating = showRating,
             collapsedProviders = collapsedProviders,
             expandedGridProviders = expandedGridProviders,
+            listState = groupedListState,
             onToggleCollapse = onToggleCollapse,
             onToggleGrid = onToggleGrid,
             onSearchOnlyProvider = onSearchOnlyProvider,
@@ -526,6 +586,7 @@ private fun SearchResultsContent(
             posterSize = posterSize,
             showTitle = showTitle,
             showRating = showRating,
+            gridState = flatGridState,
             onOpenDetail = onOpenDetail,
             modifier = modifier,
         )
@@ -543,41 +604,49 @@ private fun GroupedSearchResults(
     showRating: Boolean,
     collapsedProviders: Set<String>,
     expandedGridProviders: Set<String>,
+    listState: androidx.compose.foundation.lazy.LazyListState,
     onToggleCollapse: (String) -> Unit,
     onToggleGrid: (String) -> Unit,
     onSearchOnlyProvider: (String) -> Unit,
     onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = DesktopTokens.Space8),
-        verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space6),
-    ) {
-        items(groups, key = { "grp_${it.providerName}" }) { group ->
-            ProviderResultSection(
-                group = group,
-                collapsed = group.providerName in collapsedProviders,
-                expandedGrid = group.providerName in expandedGridProviders,
-                posterSize = posterSize,
-                showTitle = showTitle,
-                showRating = showRating,
-                onToggleCollapse = { onToggleCollapse(group.providerName) },
-                onToggleGrid = { onToggleGrid(group.providerName) },
-                onSearchOnly = { onSearchOnlyProvider(group.providerName) },
-                onOpenDetail = onOpenDetail,
-            )
-        }
-        if (timedOut.isNotEmpty() || failed.isNotEmpty() || empty.isNotEmpty()) {
-            item(key = "status-footer") {
-                ProviderStatusFooter(
-                    timedOut = timedOut,
-                    failed = failed,
-                    empty = empty,
-                    modifier = Modifier.padding(horizontal = DesktopTokens.PageGutter),
+    androidx.compose.foundation.layout.Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = DesktopTokens.Space8),
+            verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space6),
+        ) {
+            items(groups, key = { "grp_${it.providerName}" }) { group ->
+                ProviderResultSection(
+                    group = group,
+                    collapsed = group.providerName in collapsedProviders,
+                    expandedGrid = group.providerName in expandedGridProviders,
+                    posterSize = posterSize,
+                    showTitle = showTitle,
+                    showRating = showRating,
+                    onToggleCollapse = { onToggleCollapse(group.providerName) },
+                    onToggleGrid = { onToggleGrid(group.providerName) },
+                    onSearchOnly = { onSearchOnlyProvider(group.providerName) },
+                    onOpenDetail = onOpenDetail,
                 )
             }
+            if (timedOut.isNotEmpty() || failed.isNotEmpty() || empty.isNotEmpty()) {
+                item(key = "status-footer") {
+                    ProviderStatusFooter(
+                        timedOut = timedOut,
+                        failed = failed,
+                        empty = empty,
+                        modifier = Modifier.padding(horizontal = DesktopTokens.PageGutter),
+                    )
+                }
+            }
         }
+        DesktopVerticalScrollbar(
+            listState = listState,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
     }
 }
 
@@ -597,7 +666,6 @@ private fun ProviderResultSection(
 ) {
     val rowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val scrollColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -694,56 +762,56 @@ private fun ProviderResultSection(
             }
         }
 
-        if (!collapsed) {
-            Spacer(Modifier.height(10.dp))
-            if (expandedGrid) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = DesktopTokens.PageGutter),
-                    horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
-                    verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
-                ) {
-                    group.items.forEach { item ->
-                        SearchPosterCard(
-                            item = item,
-                            showTitle = showTitle,
-                            showRating = showRating,
-                            showSubtitle = false,
-                            width = posterSize,
-                            onClick = { onOpenDetail(item.apiName, item.url, item.name, item.posterUrl) },
-                        )
-                    }
-                }
-            } else {
-                LazyRow(
-                    state = rowState,
-                    contentPadding = PaddingValues(horizontal = DesktopTokens.PageGutter),
-                    horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
-                ) {
-                    items(group.items, key = { "${it.apiName}::${it.url}" }) { item ->
-                        SearchPosterCard(
-                            item = item,
-                            showTitle = showTitle,
-                            showRating = showRating,
-                            showSubtitle = false,
-                            width = posterSize,
-                            onClick = { onOpenDetail(item.apiName, item.url, item.name, item.posterUrl) },
-                        )
-                    }
-                }
-                if (group.items.size > 4) {
-                    Spacer(Modifier.height(6.dp))
-                    HorizontalScrollbar(
-                        adapter = rememberScrollbarAdapter(rowState),
-                        style = ScrollbarStyle(
-                            minimalHeight = 24.dp,
-                            thickness = 5.dp,
-                            shape = RoundedCornerShape(3.dp),
-                            hoverDurationMillis = 200,
-                            unhoverColor = scrollColor.copy(alpha = 0.22f),
-                            hoverColor = scrollColor.copy(alpha = 0.55f),
-                        ),
+        val reduceMotion = LocalReduceMotion.current
+        AnimatedVisibility(
+            visible = !collapsed,
+            enter = if (reduceMotion) EnterTransition.None else fadeIn() + expandVertically(),
+            exit = if (reduceMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+        ) {
+            Column {
+                Spacer(Modifier.height(10.dp))
+                if (expandedGrid) {
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = DesktopTokens.PageGutter),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+                        verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+                    ) {
+                        group.items.forEach { item ->
+                            SearchPosterCard(
+                                item = item,
+                                showTitle = showTitle,
+                                showRating = showRating,
+                                showSubtitle = false,
+                                width = posterSize,
+                                onClick = { onOpenDetail(item.apiName, item.url, item.name, item.posterUrl) },
+                            )
+                        }
+                    }
+                } else {
+                    LazyRow(
+                        state = rowState,
+                        contentPadding = PaddingValues(horizontal = DesktopTokens.PageGutter),
+                        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+                        modifier = Modifier.desktopHorizontalWheelScroll(rowState, scope, captureVerticalWheel = false),
+                    ) {
+                        items(group.items, key = { "${it.apiName}::${it.url}" }) { item ->
+                            SearchPosterCard(
+                                item = item,
+                                showTitle = showTitle,
+                                showRating = showRating,
+                                showSubtitle = false,
+                                width = posterSize,
+                                onClick = { onOpenDetail(item.apiName, item.url, item.name, item.posterUrl) },
+                            )
+                        }
+                    }
+                    if (group.items.size > 4) {
+                        Spacer(Modifier.height(6.dp))
+                        DesktopHorizontalScrollbar(
+                            listState = rowState,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = DesktopTokens.PageGutter),
+                        )
+                    }
                 }
             }
         }
@@ -756,26 +824,34 @@ private fun FlatSearchResults(
     posterSize: Dp,
     showTitle: Boolean,
     showRating: Boolean,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
     onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = posterSize),
-        contentPadding = PaddingValues(horizontal = DesktopTokens.PageGutter, vertical = DesktopTokens.Space3),
-        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
-        verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
-        modifier = modifier.fillMaxSize(),
-    ) {
-        items(results, key = { "${it.apiName}::${it.url}" }) { item ->
-            SearchPosterCard(
-                item = item,
-                showTitle = showTitle,
-                showRating = showRating,
-                showSubtitle = true,
-                width = null,
-                onClick = { onOpenDetail(item.apiName, item.url, item.name, item.posterUrl) },
-            )
+    androidx.compose.foundation.layout.Box(modifier = modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = posterSize),
+            contentPadding = PaddingValues(horizontal = DesktopTokens.PageGutter, vertical = DesktopTokens.Space3),
+            horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+            verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+            modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+        ) {
+            items(results, key = { "${it.apiName}::${it.url}" }) { item ->
+                SearchPosterCard(
+                    item = item,
+                    showTitle = showTitle,
+                    showRating = showRating,
+                    showSubtitle = true,
+                    width = null,
+                    onClick = { onOpenDetail(item.apiName, item.url, item.name, item.posterUrl) },
+                )
+            }
         }
+        DesktopGridVerticalScrollbar(
+            gridState = gridState,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
     }
 }
 

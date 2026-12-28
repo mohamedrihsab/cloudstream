@@ -25,6 +25,7 @@ object DesktopTokens {
 
     // Desktop layout metrics
     val SidebarWidth = 240.dp
+    val CompactSidebarWidth = 74.dp
     val MaxProseWidth = 720.dp
     val PageGutter = 24.dp
     val BorderWidth = 1.dp
@@ -39,6 +40,8 @@ object DesktopTokens {
     // Tabular figures keep live numbers (bytes, speed, ratings) from jittering
     const val TabularNumerals = "tnum"
 }
+
+val LocalReduceMotion = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /**
  * Explicit UI state model replacing scattered boolean loading/error flags.

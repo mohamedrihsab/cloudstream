@@ -271,7 +271,6 @@ private fun SetupHeader(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SetupAppearanceStep(
     currentThemeMode: CloudStreamThemeMode,
@@ -281,7 +280,7 @@ private fun SetupAppearanceStep(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4)) {
         Text(
-            text = "Choose how CloudStream looks. You can change this anytime in Settings.",
+            text = "Choose how CloudStream looks. Pick one of 4 clear theme modes and an accent color.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -291,19 +290,11 @@ private fun SetupAppearanceStep(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
-                verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
-            ) {
-                DesktopThemeUtils.themeModeEntries.forEach { (key, label) ->
-                    val mode = DesktopThemeUtils.parseThemeMode(key)
-                    WhiteFilterChip(
-                        selected = currentThemeMode == mode,
-                        label = label,
-                        onClick = { onThemeModeChange(mode) },
-                    )
-                }
-            }
+            ThemeModePreviewGrid(
+                selectedMode = currentThemeMode,
+                accentColor = currentPrimaryColor.color,
+                onSelectMode = onThemeModeChange,
+            )
         }
         Column(verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space2)) {
             Text(
@@ -311,19 +302,10 @@ private fun SetupAppearanceStep(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
-                verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
-            ) {
-                DesktopThemeUtils.primaryColorEntries.forEach { (key, label) ->
-                    val color = DesktopThemeUtils.parsePrimaryColor(key)
-                    WhiteFilterChip(
-                        selected = currentPrimaryColor == color,
-                        label = label,
-                        onClick = { onPrimaryColorChange(key, color) },
-                    )
-                }
-            }
+            AccentColorSwatchRow(
+                selectedColor = currentPrimaryColor,
+                onSelectColor = onPrimaryColorChange,
+            )
         }
     }
 }

@@ -33,24 +33,81 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
     val hasCompletedSetup: PreferenceData<Boolean> = store.getBoolean("desktop_setup_completed", false)
     val searchTimeoutSeconds: PreferenceData<Int> = store.getInt("desktop_search_timeout_sec", 8)
     val searchGroupedByProvider: PreferenceData<Boolean> = store.getBoolean("desktop_search_grouped", true)
+    val reduceMotion: PreferenceData<Boolean> = store.getBoolean("desktop_reduce_motion", false)
+    val compactSidebar: PreferenceData<Boolean> = store.getBoolean("desktop_compact_sidebar", false)
+    val pauseTasteLearning: PreferenceData<Boolean> = store.getBoolean("desktop_pause_taste_learning", false)
+    val incognitoSearch: PreferenceData<Boolean> = store.getBoolean("desktop_incognito_search", false)
 
     val playerKindChanges: Flow<String> get() = playerKind.changes()
 
     fun resolvedPlayerKind(): DesktopPlayerKind =
         runCatching { DesktopPlayerKind.valueOf(playerKind.get()) }.getOrDefault(DesktopPlayerKind.Auto)
 
+    fun resolveVisibleDefaultProvider(visibleNames: List<String>): String? {
+        if (visibleNames.isEmpty()) return null
+        val saved = defaultProviderName.get().takeIf { it.isNotBlank() }
+        if (saved != null && saved in visibleNames) return saved
+        val fallback = visibleNames.first()
+        if (saved != null) {
+            defaultProviderName.set(fallback)
+        }
+        return fallback
+    }
+
     fun exportAll(): Map<String, String> =
         store.getAll().mapValues { (_, v) -> v?.toString().orEmpty() }
 
     fun importAll(values: Map<String, String>) {
-        // Store known string keys cleanly through PreferenceStore APIs
         values.forEach { (key, value) ->
             when {
-                value == "true" || value == "false" -> store.getBoolean(key).set(value.toBooleanStrict())
-                (key.endsWith("_key") || key.endsWith("_sec") || key.endsWith("_dp")) && value.toIntOrNull() != null ->
-                    store.getInt(key).set(value.toInt())
+                key in knownBooleanKeys -> value.toBooleanStrictOrNull()?.let { store.getBoolean(key).set(it) }
+                key in knownIntKeys -> value.toIntOrNull()?.let { store.getInt(key).set(it) }
+                key in knownStringKeys -> store.getString(key).set(value)
+                key in knownStringSetKeys -> {
+                    // JvmPreferenceStore stores string sets as comma-separated Base64 tokens
+                    store.getString(key).set(value)
+                }
                 else -> store.getString(key).set(value)
             }
         }
+    }
+
+    companion object {
+        private val knownBooleanKeys = setOf(
+            "desktop_player_fullscreen",
+            "desktop_remember_window",
+            "desktop_show_hero_banner",
+            "desktop_setup_completed",
+            "desktop_search_grouped",
+            "desktop_reduce_motion",
+            "desktop_compact_sidebar",
+            "desktop_pause_taste_learning",
+            "desktop_incognito_search",
+            "auto_update_plugins",
+            "enable_nsfw_on_providers_key",
+            "show_title_key",
+            "show_rating_key",
+            "jsdelivr_proxy_key",
+        )
+        private val knownIntKeys = setOf(
+            "desktop_grid_poster_size_dp",
+            "desktop_search_timeout_sec",
+            "parallel_downloads_key",
+        )
+        private val knownStringKeys = setOf(
+            "desktop_player_kind",
+            "desktop_custom_player_path",
+            "desktop_custom_player_args",
+            "desktop_default_provider",
+            "app_theme_key",
+            "primary_color_key",
+            "download_path_key",
+        )
+        private val knownStringSetKeys = setOf(
+            "prefer_media_type_key_2",
+            "provider_lang_key",
+            "display_sub_key",
+            "pref_filter_search_quality_key2",
+        )
     }
 }

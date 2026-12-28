@@ -20,7 +20,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -86,11 +89,29 @@ fun LibraryScreen(
         filterAndSortLibraryItems(snapshot.items, activeTab, sortBy, filterQuery)
     }
 
+    val scope = rememberCoroutineScope()
+    val tabRowState = rememberLazyListState()
+    val sortRowState = rememberLazyListState()
+    val historyListState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+
     Column(modifier = Modifier.fillMaxSize()) {
         PageHeader(
             title = "Library",
             subtitle = "${snapshot.items.size} saved  ${snapshot.history.size} history",
             actions = {
+                if (activeTab != LibraryTab.History && filteredItems.isNotEmpty()) {
+                    BlackButton(
+                        text = "Random Pick",
+                        onClick = {
+                            val chosen = filteredItems.randomOrNull()
+                            if (chosen != null) {
+                                onNotify("Random pick: ${chosen.title}")
+                                onOpenDetail(chosen.apiName, chosen.url, chosen.title, chosen.posterUrl)
+                            }
+                        },
+                    )
+                }
                 if (activeTab == LibraryTab.History && snapshot.history.isNotEmpty()) {
                     BlackButton(
                         text = "Clear History",
@@ -103,17 +124,28 @@ fun LibraryScreen(
             },
         )
 
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(LibraryTab.entries, key = { it.name }) { tab ->
-                WhiteFilterChip(
-                    selected = activeTab == tab,
-                    label = tab.label,
-                    onClick = { activeTab = tab },
-                )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            LazyRow(
+                state = tabRowState,
+                contentPadding = PaddingValues(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .desktopHorizontalWheelScroll(tabRowState, scope, captureVerticalWheel = true),
+            ) {
+                items(LibraryTab.entries, key = { it.name }) { tab ->
+                    WhiteFilterChip(
+                        selected = activeTab == tab,
+                        label = tab.label,
+                        onClick = { activeTab = tab },
+                    )
+                }
             }
+            Spacer(Modifier.height(4.dp))
+            DesktopHorizontalScrollbar(
+                listState = tabRowState,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            )
         }
 
         Spacer(Modifier.height(10.dp))
@@ -131,7 +163,11 @@ fun LibraryScreen(
                     modifier = Modifier.weight(1f),
                     onValueChange = { filterQuery = it },
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyRow(
+                    state = sortRowState,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.desktopHorizontalWheelScroll(sortRowState, scope, captureVerticalWheel = true),
+                ) {
                     items(LibrarySort.entries, key = { it.name }) { s ->
                         WhiteFilterChip(
                             selected = sortBy == s,
@@ -153,67 +189,74 @@ fun LibraryScreen(
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(snapshot.history, key = { "${it.itemId}::${it.episodeKey.orEmpty()}" }) { entry ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    onOpenDetail(entry.apiName, entry.url, entry.title, entry.posterUrl)
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = historyListState,
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+                    ) {
+                        items(snapshot.history, key = { "${it.itemId}::${it.episodeKey.orEmpty()}" }) { entry ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onOpenDetail(entry.apiName, entry.url, entry.title, entry.posterUrl)
+                                    },
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(56.dp)
-                                        .height(84.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
-                                    if (!entry.posterUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = entry.posterUrl,
-                                            contentDescription = entry.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
+                                    Box(
+                                        modifier = Modifier
+                                            .width(56.dp)
+                                            .height(84.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    ) {
+                                        if (!entry.posterUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = entry.posterUrl,
+                                                contentDescription = entry.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = listOfNotNull(entry.episodeLabel, entry.apiName).joinToString("  "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = entry.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = listOfNotNull(entry.episodeLabel, entry.apiName).joinToString("  "),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    SmallIconActionButton(
+                                        icon = Res.drawable.ic_delete,
+                                        contentDescription = "Remove history entry",
+                                        onClick = { libraryStore.removeHistoryEntry(entry.itemId, entry.episodeKey) },
                                     )
                                 }
-                                SmallIconActionButton(
-                                    icon = Res.drawable.ic_delete,
-                                    contentDescription = "Remove history entry",
-                                    onClick = { libraryStore.removeHistoryEntry(entry.itemId, entry.episodeKey) },
-                                )
                             }
                         }
                     }
+                    DesktopVerticalScrollbar(
+                        listState = historyListState,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
                 }
             }
         } else {
@@ -225,28 +268,35 @@ fun LibraryScreen(
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = posterSize),
-                    contentPadding = PaddingValues(horizontal = DesktopTokens.PageGutter, vertical = DesktopTokens.Space3),
-                    horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
-                    verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(filteredItems, key = { it.id }) { item ->
-                        val epProgress = if (item.watchedEpisodes.isNotEmpty()) {
-                            if (item.totalEpisodes != null) "${item.watchedEpisodes.size}/${item.totalEpisodes} ep"
-                            else "${item.watchedEpisodes.size} ep"
-                        } else null
-                        PosterCard(
-                            title = item.title,
-                            posterUrl = item.posterUrl,
-                            subtitle = listOfNotNull(epProgress, item.apiName).joinToString("  "),
-                            badge = item.status.label,
-                            scoreText = item.score?.takeIf { it > 0.0 }?.let { "%.1f".format(it) },
-                            width = null,
-                            onClick = { onOpenDetail(item.apiName, item.url, item.title, item.posterUrl) },
-                        )
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Adaptive(minSize = posterSize),
+                        contentPadding = PaddingValues(horizontal = DesktopTokens.PageGutter, vertical = DesktopTokens.Space3),
+                        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+                        verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
+                        modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+                    ) {
+                        items(filteredItems, key = { it.id }) { item ->
+                            val epProgress = if (item.watchedEpisodes.isNotEmpty()) {
+                                if (item.totalEpisodes != null) "${item.watchedEpisodes.size}/${item.totalEpisodes} ep"
+                                else "${item.watchedEpisodes.size} ep"
+                            } else null
+                            PosterCard(
+                                title = item.title,
+                                posterUrl = item.posterUrl,
+                                subtitle = listOfNotNull(epProgress, item.apiName).joinToString("  "),
+                                badge = item.status.label,
+                                scoreText = item.score?.takeIf { it > 0.0 }?.let { "%.1f".format(it) },
+                                width = null,
+                                onClick = { onOpenDetail(item.apiName, item.url, item.title, item.posterUrl) },
+                            )
+                        }
                     }
+                    DesktopGridVerticalScrollbar(
+                        gridState = gridState,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
                 }
             }
         }

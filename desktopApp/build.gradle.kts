@@ -69,7 +69,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "CloudStream"
-            packageVersion = "4.9.1"
+            packageVersion = "4.9.2"
             description = "CloudStream Desktop - Cross-platform media discovery and streaming client"
             vendor = "CloudStream"
             copyright = "Copyright (C) CloudStream (GPL-3.0)"

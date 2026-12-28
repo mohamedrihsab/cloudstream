@@ -1,8 +1,22 @@
 package com.lagradost.cloudstream4.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -27,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,25 +52,39 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream4.AppSettings
 import com.lagradost.cloudstream4.DesktopPreferences
 import com.lagradost.cloudstream4.data.DesktopDownloadManager
 import com.lagradost.cloudstream4.data.DesktopRepositoryManager
 import com.lagradost.cloudstream4.data.DirectStreamStore
+import com.lagradost.cloudstream4.data.DownloadStatus
 import com.lagradost.cloudstream4.data.LibraryStore
+import com.lagradost.cloudstream4.data.LocalTasteStore
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_chevron_left
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_chevron_right
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_cs_logo
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_downloads
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_extensions
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_foryou
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_home
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_home_outline
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_library
@@ -78,6 +108,7 @@ sealed interface DesktopRoute {
     ) : DesktopRoute {
         Home("Home", Res.drawable.ic_nav_home, Res.drawable.ic_nav_home_outline),
         Search("Search", Res.drawable.ic_nav_search, Res.drawable.ic_nav_search),
+        ForYou("For You", Res.drawable.ic_nav_foryou, Res.drawable.ic_nav_foryou),
         Library("Library", Res.drawable.ic_nav_library, Res.drawable.ic_nav_library),
         Downloads("Downloads", Res.drawable.ic_nav_downloads, Res.drawable.ic_nav_downloads),
         Streams("Streams", Res.drawable.ic_nav_streams, Res.drawable.ic_nav_streams),
@@ -93,12 +124,18 @@ sealed interface DesktopRoute {
     ) : DesktopRoute
 }
 
+private sealed interface DesktopTransitionState {
+    data class Tab(val tab: DesktopRoute.TopLevel) : DesktopTransitionState
+    data class Detail(val depth: Int, val route: DesktopRoute.Detail) : DesktopTransitionState
+}
+
 @Composable
 fun CloudStreamDesktopApp(
     settings: AppSettings,
     desktopPrefs: DesktopPreferences,
     registry: DesktopProviderRegistry,
     libraryStore: LibraryStore,
+    tasteStore: LocalTasteStore = remember { LocalTasteStore() },
     downloadManager: DesktopDownloadManager,
     streamStore: DirectStreamStore,
     repoManager: DesktopRepositoryManager,
@@ -114,8 +151,25 @@ fun CloudStreamDesktopApp(
     val detailStack = remember { mutableStateListOf<DesktopRoute.Detail>() }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val saveableStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val homeUiState = remember {
+        HomeUiStateHolder(desktopPrefs.defaultProviderName.get().ifBlank { "TMDB Discovery" })
+    }
+    val searchUiState = remember {
+        SearchUiStateHolder(desktopPrefs.searchGroupedByProvider.get())
+    }
+    val forYouUiState = remember { ForYouUiStateHolder() }
     var searchFocusSignal by remember { mutableStateOf(0) }
     var homeRefreshSignal by remember { mutableStateOf(0) }
+    var showCommandPalette by remember { mutableStateOf(false) }
+
+    val reduceMotion = LocalReduceMotion.current
+    val compactSidebar by desktopPrefs.compactSidebar.changes()
+        .collectAsState(initial = desktopPrefs.compactSidebar.get())
+    val downloadTasks by downloadManager.tasks.collectAsState()
+    val activeDownloadCount = remember(downloadTasks) {
+        downloadTasks.count { it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Queued }
+    }
 
     fun notify(message: String) {
         scope.launch {
@@ -135,6 +189,49 @@ fun CloudStreamDesktopApp(
         }
     }
 
+    fun toggleCompactSidebar() {
+        desktopPrefs.compactSidebar.set(!compactSidebar)
+    }
+
+    if (showCommandPalette) {
+        val actions = remember(
+            compactSidebar,
+            reduceMotion,
+            themeMode,
+        ) {
+            buildCommandPaletteActions(
+                compactSidebar = compactSidebar,
+                reduceMotion = reduceMotion,
+                onSelectTab = ::selectTab,
+                onRefreshHome = {
+                    homeRefreshSignal++
+                    selectTab(DesktopRoute.TopLevel.Home)
+                },
+                onToggleCompactSidebar = ::toggleCompactSidebar,
+                onToggleReduceMotion = {
+                    desktopPrefs.reduceMotion.set(!reduceMotion)
+                    notify(if (!reduceMotion) "Reduce motion enabled" else "Animations enabled")
+                },
+                onSelectTheme = { nextMode ->
+                    onThemeModeChange(nextMode)
+                    val label = DesktopThemeUtils.simplifiedThemes.firstOrNull { it.mode == nextMode }?.label ?: nextMode.name
+                    notify("Theme: $label")
+                },
+                onOpenSetup = onOpenSetup,
+            )
+        }
+        CommandPaletteDialog(
+            actions = actions,
+            onSearchQuery = { query ->
+                searchUiState.query = query
+                searchUiState.pendingAutoSearchQuery = query
+                selectTab(DesktopRoute.TopLevel.Search)
+                showCommandPalette = false
+            },
+            onDismiss = { showCommandPalette = false },
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
@@ -145,104 +242,94 @@ fun CloudStreamDesktopApp(
                 handleDesktopShortcut(
                     event = event,
                     hasDetailOpen = detailStack.isNotEmpty(),
+                    hasPaletteOpen = showCommandPalette,
                     onSelectTab = ::selectTab,
                     onRefresh = { homeRefreshSignal++ },
                     onPopDetail = { detailStack.removeAt(detailStack.lastIndex) },
+                    onToggleCommandPalette = { showCommandPalette = !showCommandPalette },
+                    onToggleCompactSidebar = ::toggleCompactSidebar,
                 )
             },
     ) { innerPadding ->
         Row(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
         ) {
-            // Left desktop sidebar
             SidebarNav(
                 activeTab = activeTab,
                 hasDetailOpen = detailStack.isNotEmpty(),
+                compact = compactSidebar,
+                reduceMotion = reduceMotion,
+                activeDownloadCount = activeDownloadCount,
                 onSelectTab = ::selectTab,
+                onToggleCompact = ::toggleCompactSidebar,
+                onOpenCommandPalette = { showCommandPalette = true },
             )
 
-            VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+            VerticalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Main content area with subtle opacity crossfade
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                 val topDetail = detailStack.lastOrNull()
-                androidx.compose.animation.Crossfade(
-                    targetState = topDetail?.let { "detail::${it.apiName}::${it.url}" } ?: activeTab.name,
-                    animationSpec = androidx.compose.animation.core.tween(DesktopTokens.ScreenFadeMs),
-                ) { _ ->
-                    if (topDetail != null) {
-                        DetailScreen(
-                            apiName = topDetail.apiName,
-                            url = topDetail.url,
-                            initialTitle = topDetail.title,
-                            initialPosterUrl = topDetail.posterUrl,
-                            registry = registry,
-                            libraryStore = libraryStore,
-                            downloadManager = downloadManager,
-                            desktopPrefs = desktopPrefs,
-                            onBack = { detailStack.removeAt(detailStack.lastIndex) },
-                            onOpenDetail = ::openDetail,
-                            onNotify = ::notify,
-                        )
-                    } else {
-                        when (activeTab) {
-                            DesktopRoute.TopLevel.Home -> HomeScreen(
+                val transitionTarget: DesktopTransitionState = if (topDetail != null) {
+                    DesktopTransitionState.Detail(detailStack.size, topDetail)
+                } else {
+                    DesktopTransitionState.Tab(activeTab)
+                }
+                AnimatedContent(
+                    targetState = transitionTarget,
+                    transitionSpec = { desktopTransitionSpec(initialState, targetState, reduceMotion) },
+                    contentKey = { state ->
+                        when (state) {
+                            is DesktopTransitionState.Detail -> "detail::${state.depth}::${state.route.apiName}::${state.route.url}"
+                            is DesktopTransitionState.Tab -> "tab::${state.tab.name}"
+                        }
+                    },
+                ) { target ->
+                    when (target) {
+                        is DesktopTransitionState.Detail -> {
+                            DetailScreen(
+                                apiName = target.route.apiName,
+                                url = target.route.url,
+                                initialTitle = target.route.title,
+                                initialPosterUrl = target.route.posterUrl,
                                 registry = registry,
                                 libraryStore = libraryStore,
-                                settings = settings,
-                                desktopPrefs = desktopPrefs,
-                                refreshSignal = homeRefreshSignal,
-                                onOpenDetail = ::openDetail,
-                                onNotify = ::notify,
-                            )
-                            DesktopRoute.TopLevel.Search -> SearchScreen(
-                                registry = registry,
-                                libraryStore = libraryStore,
-                                settings = settings,
-                                desktopPrefs = desktopPrefs,
-                                focusSignal = searchFocusSignal,
-                                onOpenDetail = ::openDetail,
-                            )
-                            DesktopRoute.TopLevel.Library -> LibraryScreen(
-                                libraryStore = libraryStore,
-                                desktopPrefs = desktopPrefs,
-                                onOpenDetail = ::openDetail,
-                                onNotify = ::notify,
-                            )
-                            DesktopRoute.TopLevel.Downloads -> DownloadsScreen(
-                                downloadManager = downloadManager,
-                                settings = settings,
-                                onNotify = ::notify,
-                            )
-                            DesktopRoute.TopLevel.Streams -> StreamsScreen(
-                                streamStore = streamStore,
+                                tasteStore = tasteStore,
                                 downloadManager = downloadManager,
                                 desktopPrefs = desktopPrefs,
+                                onBack = { if (detailStack.isNotEmpty()) detailStack.removeAt(detailStack.lastIndex) },
+                                onOpenDetail = ::openDetail,
                                 onNotify = ::notify,
                             )
-                            DesktopRoute.TopLevel.Extensions -> ExtensionsScreen(
-                                viewModel = extensionsViewModel,
-                                repoManager = repoManager,
-                                settings = settings,
-                                onOpenSettings = { selectTab(DesktopRoute.TopLevel.Settings) },
-                                onNotify = ::notify,
-                            )
-                            DesktopRoute.TopLevel.Settings -> SettingsScreen(
-                                settings = settings,
-                                desktopPrefs = desktopPrefs,
-                                libraryStore = libraryStore,
-                                repoManager = repoManager,
-                                streamStore = streamStore,
-                                currentThemeMode = themeMode,
-                                currentPrimaryColor = primaryColor,
-                                onThemeModeChange = onThemeModeChange,
-                                onPrimaryColorChange = onPrimaryColorChange,
-                                onReloadRepositories = {
-                                    extensionsViewModel.onAction(com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init)
-                                },
-                                onOpenSetup = onOpenSetup,
-                                onNotify = ::notify,
-                            )
+                        }
+                        is DesktopTransitionState.Tab -> {
+                            saveableStateHolder.SaveableStateProvider(target.tab.name) {
+                                RenderTopLevelTab(
+                                    tab = target.tab,
+                                    settings = settings,
+                                    desktopPrefs = desktopPrefs,
+                                    registry = registry,
+                                    libraryStore = libraryStore,
+                                    tasteStore = tasteStore,
+                                    downloadManager = downloadManager,
+                                    streamStore = streamStore,
+                                    repoManager = repoManager,
+                                    extensionsViewModel = extensionsViewModel,
+                                    themeMode = themeMode,
+                                    primaryColor = primaryColor,
+                                    homeUiState = homeUiState,
+                                    searchUiState = searchUiState,
+                                    forYouUiState = forYouUiState,
+                                    homeRefreshSignal = homeRefreshSignal,
+                                    searchFocusSignal = searchFocusSignal,
+                                    scope = scope,
+                                    onThemeModeChange = onThemeModeChange,
+                                    onPrimaryColorChange = onPrimaryColorChange,
+                                    onSelectTab = ::selectTab,
+                                    onOpenDetail = ::openDetail,
+                                    onOpenSetup = onOpenSetup,
+                                    onNotify = ::notify,
+                                )
+                            }
                         }
                     }
                 }
@@ -252,58 +339,296 @@ fun CloudStreamDesktopApp(
 }
 
 @Composable
+private fun RenderTopLevelTab(
+    tab: DesktopRoute.TopLevel,
+    settings: AppSettings,
+    desktopPrefs: DesktopPreferences,
+    registry: DesktopProviderRegistry,
+    libraryStore: LibraryStore,
+    tasteStore: LocalTasteStore,
+    downloadManager: DesktopDownloadManager,
+    streamStore: DirectStreamStore,
+    repoManager: DesktopRepositoryManager,
+    extensionsViewModel: ExtensionsViewModel2,
+    themeMode: CloudStreamThemeMode,
+    primaryColor: CloudStreamPrimaryColor,
+    homeUiState: HomeUiStateHolder,
+    searchUiState: SearchUiStateHolder,
+    forYouUiState: ForYouUiStateHolder,
+    homeRefreshSignal: Int,
+    searchFocusSignal: Int,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onThemeModeChange: (CloudStreamThemeMode) -> Unit,
+    onPrimaryColorChange: (CloudStreamPrimaryColor) -> Unit,
+    onSelectTab: (DesktopRoute.TopLevel) -> Unit,
+    onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
+    onOpenSetup: () -> Unit,
+    onNotify: (String) -> Unit,
+) {
+    when (tab) {
+        DesktopRoute.TopLevel.Home -> HomeScreen(
+            registry = registry,
+            libraryStore = libraryStore,
+            settings = settings,
+            desktopPrefs = desktopPrefs,
+            refreshSignal = homeRefreshSignal,
+            uiState = homeUiState,
+            onOpenDetail = onOpenDetail,
+            onNotify = onNotify,
+        )
+        DesktopRoute.TopLevel.Search -> SearchScreen(
+            registry = registry,
+            libraryStore = libraryStore,
+            settings = settings,
+            desktopPrefs = desktopPrefs,
+            focusSignal = searchFocusSignal,
+            uiState = searchUiState,
+            searchScope = scope,
+            onOpenDetail = onOpenDetail,
+        )
+        DesktopRoute.TopLevel.ForYou -> ForYouScreen(
+            registry = registry,
+            libraryStore = libraryStore,
+            tasteStore = tasteStore,
+            settings = settings,
+            desktopPrefs = desktopPrefs,
+            uiState = forYouUiState,
+            onOpenDetail = onOpenDetail,
+            onNotify = onNotify,
+        )
+        DesktopRoute.TopLevel.Library -> LibraryScreen(
+            libraryStore = libraryStore,
+            desktopPrefs = desktopPrefs,
+            onOpenDetail = onOpenDetail,
+            onNotify = onNotify,
+        )
+        DesktopRoute.TopLevel.Downloads -> DownloadsScreen(
+            downloadManager = downloadManager,
+            settings = settings,
+            onNotify = onNotify,
+        )
+        DesktopRoute.TopLevel.Streams -> StreamsScreen(
+            streamStore = streamStore,
+            downloadManager = downloadManager,
+            desktopPrefs = desktopPrefs,
+            onNotify = onNotify,
+        )
+        DesktopRoute.TopLevel.Extensions -> ExtensionsScreen(
+            viewModel = extensionsViewModel,
+            repoManager = repoManager,
+            settings = settings,
+            onOpenSettings = { onSelectTab(DesktopRoute.TopLevel.Settings) },
+            onNotify = onNotify,
+        )
+        DesktopRoute.TopLevel.Settings -> SettingsScreen(
+            settings = settings,
+            desktopPrefs = desktopPrefs,
+            libraryStore = libraryStore,
+            tasteStore = tasteStore,
+            repoManager = repoManager,
+            streamStore = streamStore,
+            currentThemeMode = themeMode,
+            currentPrimaryColor = primaryColor,
+            onThemeModeChange = onThemeModeChange,
+            onPrimaryColorChange = onPrimaryColorChange,
+            onReloadRepositories = {
+                extensionsViewModel.onAction(com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init)
+            },
+            onOpenSetup = onOpenSetup,
+            onNotify = onNotify,
+        )
+    }
+}
+
+private fun desktopTransitionSpec(
+    initial: DesktopTransitionState,
+    target: DesktopTransitionState,
+    reduceMotion: Boolean,
+) = when {
+    reduceMotion -> EnterTransition.None togetherWith ExitTransition.None
+    target is DesktopTransitionState.Detail &&
+        (initial !is DesktopTransitionState.Detail || target.depth > initial.depth) -> {
+        (slideInHorizontally(tween(180)) { it / 14 } + fadeIn(tween(180))) togetherWith
+            (slideOutHorizontally(tween(140)) { -it / 24 } + fadeOut(tween(140)))
+    }
+    initial is DesktopTransitionState.Detail &&
+        (target !is DesktopTransitionState.Detail || target.depth < initial.depth) -> {
+        (slideInHorizontally(tween(180)) { -it / 18 } + fadeIn(tween(180))) togetherWith
+            (slideOutHorizontally(tween(140)) { it / 16 } + fadeOut(tween(140)))
+    }
+    else -> {
+        (slideInVertically(tween(150)) { 10 } + fadeIn(tween(150))) togetherWith fadeOut(tween(110))
+    }
+}
+
+private fun buildCommandPaletteActions(
+    compactSidebar: Boolean,
+    reduceMotion: Boolean,
+    onSelectTab: (DesktopRoute.TopLevel) -> Unit,
+    onRefreshHome: () -> Unit,
+    onToggleCompactSidebar: () -> Unit,
+    onToggleReduceMotion: () -> Unit,
+    onSelectTheme: (CloudStreamThemeMode) -> Unit,
+    onOpenSetup: () -> Unit,
+): List<CommandAction> {
+    val navActions = listOf(
+        DesktopRoute.TopLevel.Home to "Ctrl+1",
+        DesktopRoute.TopLevel.Search to "Ctrl+2",
+        DesktopRoute.TopLevel.ForYou to "Ctrl+3",
+        DesktopRoute.TopLevel.Library to "Ctrl+4",
+        DesktopRoute.TopLevel.Downloads to "Ctrl+5",
+        DesktopRoute.TopLevel.Streams to "Ctrl+6",
+        DesktopRoute.TopLevel.Extensions to "Ctrl+7",
+        DesktopRoute.TopLevel.Settings to null,
+    ).map { (tab, shortcut) ->
+        CommandAction(
+            id = "nav-${tab.name}",
+            title = "Go to ${tab.label}",
+            subtitle = "Switch main view to ${tab.label}",
+            shortcut = shortcut,
+            onExecute = { onSelectTab(tab) },
+        )
+    }
+
+    val utilityActions = listOf(
+        CommandAction(
+            id = "refresh-home",
+            title = "Refresh Home Feed",
+            subtitle = "Reload active provider feed sections",
+            shortcut = "Ctrl+R",
+            onExecute = onRefreshHome,
+        ),
+        CommandAction(
+            id = "toggle-sidebar",
+            title = if (compactSidebar) "Expand Sidebar" else "Collapse Sidebar to Icons",
+            subtitle = "Toggle compact navigation rail",
+            shortcut = "Ctrl+B",
+            onExecute = onToggleCompactSidebar,
+        ),
+        CommandAction(
+            id = "toggle-motion",
+            title = if (reduceMotion) "Enable Full Animations" else "Enable Reduce Motion",
+            subtitle = "Toggle instant screen transitions and disable hover springs",
+            onExecute = onToggleReduceMotion,
+        ),
+        CommandAction(
+            id = "open-setup",
+            title = "Open First-Run Setup Wizard",
+            subtitle = "Review theme, content rating, and default provider settings",
+            onExecute = onOpenSetup,
+        ),
+    )
+
+    val themeActions = DesktopThemeUtils.simplifiedThemes.map { option ->
+        CommandAction(
+            id = "theme-${option.mode.name}",
+            title = "Theme: ${option.label}",
+            subtitle = option.subtitle,
+            onExecute = { onSelectTheme(option.mode) },
+        )
+    }
+
+    return navActions + utilityActions + themeActions
+}
+
+@Composable
 private fun SidebarNav(
     activeTab: DesktopRoute.TopLevel,
     hasDetailOpen: Boolean,
+    compact: Boolean,
+    reduceMotion: Boolean,
+    activeDownloadCount: Int,
     onSelectTab: (DesktopRoute.TopLevel) -> Unit,
+    onToggleCompact: () -> Unit,
+    onOpenCommandPalette: () -> Unit,
 ) {
+    val sidebarWidth by animateDpAsState(
+        targetValue = if (compact) DesktopTokens.CompactSidebarWidth else DesktopTokens.SidebarWidth,
+        animationSpec = tween(if (reduceMotion) 0 else DesktopTokens.HoverTransitionMs),
+    )
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.width(DesktopTokens.SidebarWidth).fillMaxHeight(),
+        modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = DesktopTokens.Space3, vertical = DesktopTokens.Space4),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (compact) DesktopTokens.Space2 else DesktopTokens.Space3, vertical = DesktopTokens.Space4),
             verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space1),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space3),
-                modifier = Modifier.padding(horizontal = DesktopTokens.Space2, vertical = DesktopTokens.Space2),
+                horizontalArrangement = if (compact) Arrangement.Center else Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = DesktopTokens.Space1, vertical = DesktopTokens.Space2),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space3),
                 ) {
-                    Icon(
-                        painter = painterResource(Res.drawable.ic_cs_logo),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(24.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = if (compact) "Expand sidebar" else "Collapse sidebar",
+                                onClick = onToggleCompact,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_cs_logo),
+                            contentDescription = "CloudStream",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    if (!compact) {
+                        Column {
+                            Text(
+                                text = "CloudStream",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Clip,
+                            )
+                            Text(
+                                text = "Desktop",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
-                Column {
-                    Text(
-                        text = "CloudStream",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        text = "Desktop",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (!compact) {
+                    SmallIconActionButton(
+                        icon = Res.drawable.ic_chevron_left,
+                        contentDescription = "Collapse sidebar (Ctrl+B)",
+                        onClick = onToggleCompact,
                     )
                 }
             }
 
-            Spacer(Modifier.height(DesktopTokens.Space3))
+            if (compact) {
+                SmallIconActionButton(
+                    icon = Res.drawable.ic_chevron_right,
+                    contentDescription = "Expand sidebar (Ctrl+B)",
+                    onClick = onToggleCompact,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+            }
+
+            Spacer(Modifier.height(DesktopTokens.Space2))
 
             val mainTabs = listOf(
                 DesktopRoute.TopLevel.Home,
                 DesktopRoute.TopLevel.Search,
+                DesktopRoute.TopLevel.ForYou,
                 DesktopRoute.TopLevel.Library,
                 DesktopRoute.TopLevel.Downloads,
                 DesktopRoute.TopLevel.Streams,
@@ -311,9 +636,16 @@ private fun SidebarNav(
             )
 
             mainTabs.forEachIndexed { index, tab ->
+                val badge = if (tab == DesktopRoute.TopLevel.Downloads && activeDownloadCount > 0) {
+                    activeDownloadCount.toString()
+                } else {
+                    null
+                }
                 SidebarItem(
                     tab = tab,
                     selected = !hasDetailOpen && activeTab == tab,
+                    compact = compact,
+                    badge = badge,
                     shortcutHint = "Ctrl+${index + 1}",
                     onClick = { onSelectTab(tab) },
                 )
@@ -321,14 +653,49 @@ private fun SidebarNav(
 
             Spacer(Modifier.weight(1f))
 
+            if (!compact) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(DesktopTokens.RadiusControl),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(role = Role.Button, onClick = onOpenCommandPalette),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Commands...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "Ctrl+Shift+P",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = DesktopTokens.TabularNumerals,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(DesktopTokens.Space1))
+            }
+
             HorizontalDivider(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.padding(vertical = DesktopTokens.Space2),
+                color = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.padding(vertical = DesktopTokens.Space1),
             )
 
             SidebarItem(
                 tab = DesktopRoute.TopLevel.Settings,
                 selected = !hasDetailOpen && activeTab == DesktopRoute.TopLevel.Settings,
+                compact = compact,
+                badge = null,
                 shortcutHint = null,
                 onClick = { onSelectTab(DesktopRoute.TopLevel.Settings) },
             )
@@ -340,60 +707,101 @@ private fun SidebarNav(
 private fun SidebarItem(
     tab: DesktopRoute.TopLevel,
     selected: Boolean,
+    compact: Boolean,
+    badge: String?,
     shortcutHint: String?,
     onClick: () -> Unit,
 ) {
-    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val interactionSource = remember { MutableInteractionSource() }
     val isHovered = interactionSource.collectIsHoveredAsState().value
-    val bgColor by androidx.compose.animation.animateColorAsState(
+    val reduceMotion = LocalReduceMotion.current
+    val animMs = if (reduceMotion) 0 else DesktopTokens.HoverTransitionMs
+    val bgColor by animateColorAsState(
         targetValue = when {
             selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
             isHovered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-            else -> androidx.compose.ui.graphics.Color.Transparent
+            else -> Color.Transparent
         },
-        animationSpec = androidx.compose.animation.core.tween(DesktopTokens.HoverTransitionMs),
+        animationSpec = tween(animMs),
     )
-    val contentColor by androidx.compose.animation.animateColorAsState(
+    val contentColor by animateColorAsState(
         targetValue = when {
             selected -> MaterialTheme.colorScheme.primary
             isHovered -> MaterialTheme.colorScheme.onBackground
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
-        animationSpec = androidx.compose.animation.core.tween(DesktopTokens.HoverTransitionMs),
+        animationSpec = tween(animMs),
     )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
             .background(bgColor)
-            .pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Hand)
+            .semantics {
+                role = Role.Tab
+                this.selected = selected
+                contentDescription = if (badge != null) "${tab.label} ($badge active)" else tab.label
+            }
+            .pointerHoverIcon(PointerIcon.Hand)
             .hoverable(interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(horizontal = DesktopTokens.Space3, vertical = 10.dp),
+            .padding(
+                horizontal = if (compact) DesktopTokens.Space2 else DesktopTokens.Space3,
+                vertical = 10.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space3),
+        horizontalArrangement = if (compact) Arrangement.Center else Arrangement.spacedBy(DesktopTokens.Space3),
     ) {
-        Icon(
-            painter = painterResource(if (selected) tab.iconSelected else tab.iconUnselected),
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(20.dp),
-        )
-        Text(
-            text = tab.label,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        if (shortcutHint != null && isHovered) {
-            Text(
-                text = shortcutHint,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFeatureSettings = DesktopTokens.TabularNumerals,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Box {
+            Icon(
+                painter = painterResource(if (selected) tab.iconSelected else tab.iconUnselected),
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp),
             )
+            if (compact && badge != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+        if (!compact) {
+            Text(
+                text = tab.label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (badge != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = DesktopTokens.TabularNumerals,
+                        ),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+            } else if (shortcutHint != null && isHovered) {
+                Text(
+                    text = shortcutHint,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = DesktopTokens.TabularNumerals,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -403,25 +811,43 @@ private val ctrlTabShortcuts = mapOf(
     Key.F to DesktopRoute.TopLevel.Search,
     Key.One to DesktopRoute.TopLevel.Home,
     Key.Two to DesktopRoute.TopLevel.Search,
-    Key.Three to DesktopRoute.TopLevel.Library,
-    Key.Four to DesktopRoute.TopLevel.Downloads,
-    Key.Five to DesktopRoute.TopLevel.Streams,
-    Key.Six to DesktopRoute.TopLevel.Extensions,
+    Key.Three to DesktopRoute.TopLevel.ForYou,
+    Key.Four to DesktopRoute.TopLevel.Library,
+    Key.Five to DesktopRoute.TopLevel.Downloads,
+    Key.Six to DesktopRoute.TopLevel.Streams,
+    Key.Seven to DesktopRoute.TopLevel.Extensions,
 )
 
 private fun handleDesktopShortcut(
     event: androidx.compose.ui.input.key.KeyEvent,
     hasDetailOpen: Boolean,
+    hasPaletteOpen: Boolean,
     onSelectTab: (DesktopRoute.TopLevel) -> Unit,
     onRefresh: () -> Unit,
     onPopDetail: () -> Unit,
+    onToggleCommandPalette: () -> Unit,
+    onToggleCompactSidebar: () -> Unit,
 ): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
-    if (event.key == Key.Escape && hasDetailOpen) {
-        onPopDetail()
-        return true
+    if (event.key == Key.Escape) {
+        if (hasPaletteOpen) {
+            onToggleCommandPalette()
+            return true
+        }
+        if (hasDetailOpen) {
+            onPopDetail()
+            return true
+        }
     }
     if (!event.isCtrlPressed) return false
+    if (event.isShiftPressed && event.key == Key.P) {
+        onToggleCommandPalette()
+        return true
+    }
+    if (event.key == Key.B) {
+        onToggleCompactSidebar()
+        return true
+    }
     if (event.key == Key.R) {
         onRefresh()
         return true

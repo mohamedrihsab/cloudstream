@@ -10,9 +10,9 @@
 
 | Platform | Package | Status |
 | --- | --- | --- |
-| **Windows (x64)** | [CloudStream-4.9.1.exe](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.1/CloudStream-4.9.1.exe) (Installer) | Early Stage (Pre-release) |
-| **Windows (x64)** | [CloudStream-windows-x64-portable.zip](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.1/CloudStream-windows-x64-portable.zip) (Portable) | Early Stage (Pre-release) |
-| **Windows (x64)** | [CloudStream-4.9.1.msi](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.1/CloudStream-4.9.1.msi) (MSI Installer) | Early Stage (Pre-release) |
+| **Windows (x64)** | [CloudStream-4.9.2.exe](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.2/CloudStream-4.9.2.exe) (Installer) | Early Stage (Pre-release) |
+| **Windows (x64)** | [CloudStream-windows-x64-portable.zip](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.2/CloudStream-windows-x64-portable.zip) (Portable) | Early Stage (Pre-release) |
+| **Windows (x64)** | [CloudStream-4.9.2.msi](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.2/CloudStream-4.9.2.msi) (MSI Installer) | Early Stage (Pre-release) |
 | **Android (Upstream)** | [app-prerelease-release.apk](https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk) | Official upstream release |
 
 <p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src=".github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width=430/></a></p>
@@ -40,11 +40,11 @@
 This unofficial fork adds a native Windows desktop client located in [`desktopApp/`](desktopApp) built with **Compose Multiplatform (JVM)** and packaged with a bundled runtime (no separate Java install required).
 
 ### Current Features
-- **First-run setup wizard:** Configure theme/accent color, preferred media types, video player, download folder, and search timeout on launch.
-- **Extension & repository support:** Add CloudStream repositories (`repo.json` / `cloudstreamrepo://`) or import local `.jar`/`.cs3` plugins. Android `.cs3` plugins are automatically translated to JVM bytecode using `dex2jar` (plugins requiring WebView or native Android libraries may not load).
-- **Fast, categorized search:** Streams results incrementally as each provider responds with configurable per-provider timeouts, bounded concurrency, collapsible provider sections, and a **By Provider / All Grid** view toggle.
-- **Desktop provider navigation:** Searchable provider picker dialog (single-select on Home, multi-select on Search) plus horizontal mouse-wheel scrolling and scrollbars for large provider lists.
-- **External player & downloads:** Auto-detects MPV, VLC, PotPlayer, MPC-HC, FFplay, or custom executables, plus parallel downloads, playlists/M3U streams, library/history, and JSON backup/restore.
+- **First-run setup & simplified themes:** Interactive setup wizard with visual preview cards for 4 themes (Dark, AMOLED, Light, Follow System) and 6 curated accent swatches, improved AMOLED/Dark surface contrast, and optional Reduce Motion accessibility mode.
+- **100% On-Device "For You" recommendations:** Privacy-first recommendation engine analyzing local watch history, completion ratio, genres, cast, era, and search history entirely on your machine (`taste_profile.json`) with zero cloud upload, plus incognito search, pause learning, tag/actor muting, and profile reset.
+- **Extension & repository support:** Bulk repo URL importer (`repo.json` / `cloudstreamrepo://`) or local `.jar`/`.cs3` plugins with `dex2jar` translation to JVM bytecode (Android plugins requiring WebView or native Android libraries may not load).
+- **Desktop navigation & ergonomics:** Collapsible compact icon sidebar (`Ctrl+B`), `Ctrl+Shift+P` Command Palette, preserved tab scroll/filter state, horizontal mouse-wheel scrolling with visible scrollbars, right-click poster context menus, Random Pick discovery, and Home section Load More pagination.
+- **Fast, categorized search & rich detail views:** Incremental parallel search with provider picker language/type filters, episode search & Dub/Sub filters, "Play Next Unwatched" + mark-watched-below, online subtitles search & caching, batch season downloads with pause/resume queue controls, and automatic MPV IPC resume-progress tracking.
 
 ### Known Early-Stage Limitations
 - Unsigned installers (Windows SmartScreen may show a warning on first launch).

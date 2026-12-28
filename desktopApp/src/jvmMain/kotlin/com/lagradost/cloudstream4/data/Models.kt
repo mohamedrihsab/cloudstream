@@ -119,6 +119,7 @@ data class PluginArchiveInfo(
 enum class DownloadStatus {
     Queued,
     Downloading,
+    Paused,
     Completed,
     Failed,
     Cancelled,

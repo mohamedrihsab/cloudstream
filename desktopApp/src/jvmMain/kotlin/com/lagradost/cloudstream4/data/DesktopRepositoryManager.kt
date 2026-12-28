@@ -347,6 +347,47 @@ class DesktopRepositoryManager(
         }
     }
 
+    data class BulkRepoAddResult(
+        val addedCount: Int,
+        val skippedDuplicates: Int,
+        val errors: List<String>,
+    )
+
+    suspend fun addRepositoriesBulk(rawLines: List<String>): BulkRepoAddResult = withContext(Dispatchers.IO) {
+        val candidates = rawLines.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        var added = 0
+        var skipped = 0
+        val errors = mutableListOf<String>()
+
+        for (raw in candidates) {
+            try {
+                val resolved = RepositoryUrlParser.resolveRepoUrl(raw)
+                if (resolved == null) {
+                    errors += "Invalid URL or shortcode: $raw"
+                    continue
+                }
+                if (_savedRepositories.value.any { it.url.equals(resolved, ignoreCase = true) }) {
+                    skipped += 1
+                    continue
+                }
+                val placeholder = RepositoryInfo(
+                    iconUrl = null,
+                    name = resolved.substringAfterLast('/').substringBefore('.').ifBlank { "Repository" },
+                    url = resolved,
+                    description = null,
+                )
+                val (info, _) = getPlugins(placeholder, Uuid.random())
+                updateRepositoryInfo(info)
+                added += 1
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                errors += "$raw: ${t.message ?: t::class.simpleName}"
+            }
+        }
+        BulkRepoAddResult(addedCount = added, skippedDuplicates = skipped, errors = errors)
+    }
+
     /**
      * Imports a local `.jar` or `.cs3` plugin file into the desktop plugins directory
      * and attempts to translate (if DEX) and load it.
@@ -437,6 +478,8 @@ class DesktopRepositoryManager(
             _loadedPluginPaths.value = loadedPlugins.keys.toSet()
             _pluginLoadErrors.value = loadErrors.toMap()
             instance
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             runCatching {
                 val partial = APIHolder.allProviders.filter { it.sourcePlugin == key }

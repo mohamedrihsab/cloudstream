@@ -63,6 +63,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
 
+@androidx.compose.runtime.Stable
+class HomeUiStateHolder(initialProviderName: String) {
+    var selectedProviderName by mutableStateOf(initialProviderName)
+    var feedState by mutableStateOf<LoadState<List<HomePageList>>>(LoadState.Loading)
+    var loadedProviderName by mutableStateOf<String?>(null)
+    var lastRefreshToken by mutableStateOf(-1)
+    var localRefresh by mutableStateOf(0)
+    var sectionPages by mutableStateOf<Map<String, Int>>(emptyMap())
+    var loadingMoreSection by mutableStateOf<String?>(null)
+    val listState = androidx.compose.foundation.lazy.LazyListState()
+}
+
 @Composable
 fun HomeScreen(
     registry: DesktopProviderRegistry,
@@ -70,6 +82,9 @@ fun HomeScreen(
     settings: AppSettings,
     desktopPrefs: DesktopPreferences,
     refreshSignal: Int,
+    uiState: HomeUiStateHolder = remember {
+        HomeUiStateHolder(desktopPrefs.defaultProviderName.get().ifBlank { "TMDB Discovery" })
+    },
     onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
     onNotify: (String) -> Unit,
 ) {
@@ -83,44 +98,64 @@ fun HomeScreen(
         com.lagradost.cloudstream4.providers.ContentFilters.filterVisibleProviders(allProviders, nsfwEnabled)
     }
     val librarySnapshot by libraryStore.snapshot.collectAsState()
-    var selectedProviderName by remember {
-        mutableStateOf(
-            desktopPrefs.defaultProviderName.get().takeIf { it.isNotBlank() }
-                ?: providers.firstOrNull()?.name
-                ?: "TMDB Discovery"
-        )
+
+    LaunchedEffect(providers) {
+        val visibleNames = providers.map { it.name }
+        if (uiState.selectedProviderName !in visibleNames) {
+            desktopPrefs.resolveVisibleDefaultProvider(visibleNames)?.let { resolved ->
+                uiState.selectedProviderName = resolved
+            }
+        }
     }
-    val activeProvider: MainAPI = remember(providers, selectedProviderName) {
-        providers.firstOrNull { it.name == selectedProviderName }?.api
+
+    val activeProvider: MainAPI = remember(providers, uiState.selectedProviderName) {
+        providers.firstOrNull { it.name == uiState.selectedProviderName }?.api
             ?: providers.first().api
     }
 
-    var feedState by remember { mutableStateOf<LoadState<List<HomePageList>>>(LoadState.Loading) }
     var providerMenuOpen by remember { mutableStateOf(false) }
-    var localRefresh by remember { mutableStateOf(0) }
 
     val showHero = desktopPrefs.showHeroBanner.get()
     val posterWidth = desktopPrefs.gridPosterSizeDp.get().coerceIn(120, 240).dp
     val showTitle = settings.ui.posterShowTitle.get()
     val showRating = settings.ui.posterShowRating.get()
+    val refreshToken = refreshSignal + uiState.localRefresh
 
-    LaunchedEffect(activeProvider, refreshSignal, localRefresh) {
-        if (!activeProvider.hasMainPage) {
-            feedState = LoadState.Success(emptyList())
+    LaunchedEffect(activeProvider, refreshToken) {
+        if (uiState.loadedProviderName == activeProvider.name &&
+            uiState.lastRefreshToken == refreshToken &&
+            uiState.feedState is LoadState.Success
+        ) {
             return@LaunchedEffect
         }
-        feedState = LoadState.Loading
+        if (!activeProvider.hasMainPage) {
+            uiState.feedState = LoadState.Success(emptyList())
+            uiState.loadedProviderName = activeProvider.name
+            uiState.lastRefreshToken = refreshToken
+            uiState.sectionPages = emptyMap()
+            return@LaunchedEffect
+        }
+        uiState.feedState = LoadState.Loading
         val result = loadMainPageSections(activeProvider)
-        feedState = result.fold(
-            onSuccess = { LoadState.Success(it) },
-            onFailure = { LoadState.Error(it.message ?: "Failed to load feed from ${activeProvider.name}") },
+        uiState.feedState = result.fold(
+            onSuccess = {
+                uiState.loadedProviderName = activeProvider.name
+                uiState.lastRefreshToken = refreshToken
+                uiState.sectionPages = it.associate { s -> s.name to 1 }
+                LoadState.Success(it)
+            },
+            onFailure = {
+                uiState.loadedProviderName = null
+                LoadState.Error(it.message ?: "Failed to load feed from ${activeProvider.name}")
+            },
         )
     }
 
-    val sections = (feedState as? LoadState.Success)?.data.orEmpty()
+    val sections = (uiState.feedState as? LoadState.Success)?.data.orEmpty()
     val featuredItem: SearchResponse? = remember(sections) {
         sections.firstOrNull { it.list.isNotEmpty() }?.list?.firstOrNull()
     }
+    val actionScope = rememberCoroutineScope()
 
     if (providerMenuOpen) {
         ProviderPickerDialog(
@@ -130,7 +165,7 @@ fun HomeScreen(
             multiSelect = false,
             onDismiss = { providerMenuOpen = false },
             onSelectSingle = { name ->
-                selectedProviderName = name
+                uiState.selectedProviderName = name
                 desktopPrefs.defaultProviderName.set(name)
             },
         )
@@ -145,6 +180,7 @@ fun HomeScreen(
                     Surface(
                         shape = RoundedCornerShape(DesktopTokens.RadiusControl),
                         color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(DesktopTokens.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .clip(RoundedCornerShape(DesktopTokens.RadiusControl))
                             .clickable { providerMenuOpen = true },
@@ -169,15 +205,28 @@ fun HomeScreen(
                         }
                     }
                 }
+                if (sections.any { it.list.isNotEmpty() }) {
+                    BlackButton(
+                        text = "Random Pick",
+                        onClick = {
+                            val pool = sections.flatMap { it.list }.distinctBy { "${it.apiName}::${it.url}" }
+                            val chosen = pool.randomOrNull()
+                            if (chosen != null) {
+                                onNotify("Random pick: ${chosen.name}")
+                                onOpenDetail(chosen.apiName, chosen.url, chosen.name, chosen.posterUrl)
+                            }
+                        },
+                    )
+                }
                 SmallIconActionButton(
                     icon = Res.drawable.ic_refresh,
                     contentDescription = "Refresh home",
-                    onClick = { localRefresh++ },
+                    onClick = { uiState.localRefresh++ },
                 )
             },
         )
 
-        when (val state = feedState) {
+        when (val state = uiState.feedState) {
             LoadState.Idle, LoadState.Loading -> {
                 LoadingPosterGrid(posterWidth = posterWidth, modifier = Modifier.weight(1f))
             }
@@ -185,17 +234,20 @@ fun HomeScreen(
             is LoadState.Error -> {
                 ErrorStateView(
                     message = state.message,
-                    onRetry = { localRefresh++ },
+                    onRetry = { uiState.localRefresh++ },
                     modifier = Modifier.weight(1f),
                 )
             }
 
             is LoadState.Success -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = DesktopTokens.Space8),
-                    verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space6),
-                ) {
+                val scope = rememberCoroutineScope()
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = uiState.listState,
+                        modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+                        contentPadding = PaddingValues(bottom = DesktopTokens.Space8),
+                        verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space6),
+                    ) {
                     if (showHero && featuredItem != null) {
                         item(key = "hero") {
                             FeaturedHeroCard(
@@ -236,6 +288,7 @@ fun HomeScreen(
 
                     if (librarySnapshot.history.isNotEmpty()) {
                         item(key = "continue-watching") {
+                            val continueRowState = androidx.compose.foundation.lazy.rememberLazyListState()
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = "Continue Watching",
@@ -246,8 +299,10 @@ fun HomeScreen(
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 LazyRow(
+                                    state = continueRowState,
                                     contentPadding = PaddingValues(horizontal = 24.dp),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    modifier = Modifier.desktopHorizontalWheelScroll(continueRowState, scope, captureVerticalWheel = false),
                                 ) {
                                     items(
                                         librarySnapshot.history.take(12),
@@ -267,6 +322,13 @@ fun HomeScreen(
                                         )
                                     }
                                 }
+                                if (librarySnapshot.history.size > 4) {
+                                    Spacer(Modifier.height(6.dp))
+                                    DesktopHorizontalScrollbar(
+                                        listState = continueRowState,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -278,11 +340,12 @@ fun HomeScreen(
                                 title = "No feed items",
                                 description = "${activeProvider.name} returned no home page sections.",
                                 actionLabel = "Refresh",
-                                onAction = { localRefresh++ },
+                                onAction = { uiState.localRefresh++ },
                             )
                         }
                     } else {
                         items(sections, key = { it.name }) { section ->
+                            val canPaginate = activeProvider.hasMainPage && activeProvider.mainPage.isNotEmpty()
                             SectionCarousel(
                                 title = section.name,
                                 items = section.list,
@@ -292,9 +355,22 @@ fun HomeScreen(
                                 onItemClick = { item ->
                                     onOpenDetail(item.apiName, item.url, item.name, item.posterUrl)
                                 },
+                                onLoadMore = if (canPaginate) {
+                                    {
+                                        actionScope.launch {
+                                            loadNextSectionPage(activeProvider, uiState, section, onNotify)
+                                        }
+                                    }
+                                } else null,
+                                isLoadingMore = uiState.loadingMoreSection == section.name,
                             )
                         }
                     }
+                }
+                    DesktopVerticalScrollbar(
+                        listState = uiState.listState,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
                 }
             }
         }
@@ -422,4 +498,49 @@ private suspend fun fetchSinglePage(
     throw ce
 } catch (t: Throwable) {
     Result.failure(t)
+}
+
+private suspend fun loadNextSectionPage(
+    provider: MainAPI,
+    uiState: HomeUiStateHolder,
+    section: HomePageList,
+    onNotify: (String) -> Unit,
+) {
+    if (uiState.loadingMoreSection != null) return
+    val currentSuccess = uiState.feedState as? LoadState.Success ?: return
+    val entry = provider.mainPage.firstOrNull { it.name.equals(section.name, ignoreCase = true) }
+        ?: provider.mainPage.firstOrNull()
+        ?: return
+    val nextPage = (uiState.sectionPages[section.name] ?: 1) + 1
+    uiState.loadingMoreSection = section.name
+    try {
+        val fetched = withContext(Dispatchers.IO) {
+            val resp = provider.getMainPage(
+                nextPage,
+                MainPageRequest(entry.name, entry.data, entry.horizontalImages),
+            )
+            val items = resp?.items.orEmpty()
+            items.firstOrNull { it.name.equals(section.name, ignoreCase = true) }?.list
+                ?: items.flatMap { it.list }
+        }
+        val existingKeys = section.list.mapTo(hashSetOf()) { "${it.apiName}::${it.url}" }
+        val newItems = fetched.filter { "${it.apiName}::${it.url}" !in existingKeys }
+        if (newItems.isEmpty()) {
+            onNotify("No more items in ${section.name}")
+        } else {
+            val updatedSections = currentSuccess.data.map { list ->
+                if (list.name == section.name) {
+                    HomePageList(list.name, list.list + newItems, list.isHorizontalImages)
+                } else list
+            }
+            uiState.feedState = LoadState.Success(updatedSections)
+            uiState.sectionPages = uiState.sectionPages + (section.name to nextPage)
+        }
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        onNotify("Load more failed: ${t.message ?: "unknown error"}")
+    } finally {
+        uiState.loadingMoreSection = null
+    }
 }
