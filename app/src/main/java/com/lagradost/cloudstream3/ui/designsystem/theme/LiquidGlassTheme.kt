@@ -119,6 +119,8 @@ val LocalGlassTokens = compositionLocalOf {
     buildGlassTokens(GlassThemeConfig(), Color(0xFF63B3FF), Color(0xFF04111F))
 }
 val LocalAppBackdrop = compositionLocalOf<LayerBackdrop?> { null }
+/** True inside any Modifier.layerBackdrop subtree; prevents cyclic RenderNode self-sampling crashes. */
+val LocalInBackdropScope = compositionLocalOf { false }
 
 private fun buildGlassTokens(
     config: GlassThemeConfig,

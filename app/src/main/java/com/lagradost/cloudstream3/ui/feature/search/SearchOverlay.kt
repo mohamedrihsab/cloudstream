@@ -158,7 +158,9 @@ class SearchMviViewModel(
     private suspend fun executeSearch(query: String) {
         _state.update { it.copy(isSearching = true) }
         val apis = withContext(Dispatchers.IO) {
-            runCatching { APIHolder.apis.filter { it.supportedTypes.isNotEmpty() } }.getOrDefault(emptyList())
+            runCatching {
+                APIHolder.apis.withLock { APIHolder.apis.filter { it.supportedTypes.isNotEmpty() } }
+            }.getOrDefault(emptyList())
         }
         val results = withContext(Dispatchers.IO) {
             coroutineScope {

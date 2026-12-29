@@ -119,8 +119,15 @@ class HomeMviViewModel(
     }
 
     private fun snapshotApis(): List<MainAPI> = runCatching {
-        APIHolder.apis.filter { it.hasMainPage }
+        APIHolder.apis.withLock { APIHolder.apis.filter { it.hasMainPage } }
     }.getOrDefault(emptyList())
+
+    fun refreshIfEmpty() {
+        val current = _state.value
+        if (current.providers.isEmpty() || (current.rows.isEmpty() && !current.isLoading)) {
+            loadInitialProvider()
+        }
+    }
 
     private fun refreshProvidersList() {
         val currentName = _state.value.activeProviderName

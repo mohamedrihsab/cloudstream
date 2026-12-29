@@ -55,6 +55,7 @@ import com.lagradost.cloudstream3.ui.designsystem.theme.GlassShapes
 import com.lagradost.cloudstream3.ui.designsystem.theme.LocalAppBackdrop
 import com.lagradost.cloudstream3.ui.designsystem.theme.LocalGlassThemeConfig
 import com.lagradost.cloudstream3.ui.designsystem.theme.LocalGlassTokens
+import com.lagradost.cloudstream3.ui.designsystem.theme.LocalInBackdropScope
 
 /**
  * Core Liquid Glass surface modifier backed by Kyant0 Backdrop 2.0.1.
@@ -72,7 +73,8 @@ fun Modifier.liquidGlass(
 ): Modifier {
     val config = LocalGlassThemeConfig.current
     val tokens = LocalGlassTokens.current
-    val backdrop = LocalAppBackdrop.current
+    val inBackdropScope = LocalInBackdropScope.current
+    val backdrop = if (inBackdropScope) null else LocalAppBackdrop.current
     val powerSave = rememberIsPowerSaveMode()
     val density = LocalDensity.current
 
@@ -107,7 +109,7 @@ fun Modifier.liquidGlass(
         !config.reduceTransparency &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    val base = if (canUseBackdrop && backdrop != null) {
+    val base = if (canUseBackdrop) {
         this.drawBackdrop(
             backdrop = backdrop,
             shape = { shape },

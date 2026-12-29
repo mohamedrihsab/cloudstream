@@ -2,7 +2,6 @@ package com.lagradost.cloudstream3.ui.navigation
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +49,7 @@ import com.lagradost.cloudstream3.ui.designsystem.theme.GlassThemeStore
 import com.lagradost.cloudstream3.ui.designsystem.theme.LiquidGlassTheme
 import com.lagradost.cloudstream3.ui.designsystem.theme.LocalAppBackdrop
 import com.lagradost.cloudstream3.ui.designsystem.theme.LocalGlassTokens
+import com.lagradost.cloudstream3.ui.designsystem.theme.LocalInBackdropScope
 import com.lagradost.cloudstream3.ui.feature.detail.DetailMviViewModel
 import com.lagradost.cloudstream3.ui.feature.detail.DetailScreen
 import com.lagradost.cloudstream3.ui.feature.downloads.DownloadsMviViewModel
@@ -72,8 +73,8 @@ import com.lagradost.cloudstream3.utils.AppContextUtils.loadSearchResult
 
 /**
  * Single cohesive Jetpack Compose root for the CloudStream phone experience.
- * Zero XML/Compose visual clash: wraps the typed [NavHost] in a live [layerBackdrop]
- * so the floating iOS 26 Capsule Dock, Search Orb, Sheets, and Top Pills refract real content.
+ * Zero XML/Compose visual clash: records pure atmospheric background in a sibling [layerBackdrop]
+ * so floating Liquid Glass controls refract real color with zero cyclic RenderNode recursion.
  */
 @Composable
 fun CloudStreamPhoneApp() {
@@ -117,38 +118,41 @@ fun CloudStreamPhoneApp() {
             )
 
         Box(modifier = Modifier.fillMaxSize()) {
-            // Live backdrop layer sampled by all Liquid Glass controls
+            // Pure background layer sampled by Liquid Glass controls (strictly NO drawBackdrop inside!)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
-                AmbientWash(
-                    primaryGlow = tokens.accent.copy(alpha = 0.85f),
-                    secondaryGlow = Color(0xFF8A5CF6),
-                )
+                CompositionLocalProvider(LocalInBackdropScope provides true) {
+                    AmbientWash(
+                        primaryGlow = tokens.accent.copy(alpha = 0.85f),
+                        secondaryGlow = Color(0xFF8A5CF6),
+                    )
+                }
+            }
 
-                SharedTransitionLayout {
-                    NavHost(
-                        navController = navController,
-                        startDestination = AppRoute.Home,
-                        enterTransition = {
-                            fadeIn(tween(GlassMotion.ScreenEnterMs, easing = GlassMotion.SmoothEase)) +
-                                slideInHorizontally(tween(GlassMotion.ScreenEnterMs, easing = GlassMotion.SmoothEase)) { it / 8 }
-                        },
-                        exitTransition = {
-                            fadeOut(tween(GlassMotion.ScreenExitMs)) +
-                                scaleOut(tween(GlassMotion.ScreenExitMs), targetScale = 0.97f)
-                        },
-                        popEnterTransition = {
-                            fadeIn(tween(GlassMotion.ScreenEnterMs, easing = GlassMotion.SmoothEase)) +
-                                scaleIn(tween(GlassMotion.ScreenEnterMs, easing = GlassMotion.SmoothEase), initialScale = 0.97f)
-                        },
-                        popExitTransition = {
-                            fadeOut(tween(GlassMotion.ScreenExitMs)) +
-                                slideOutHorizontally(tween(GlassMotion.ScreenExitMs)) { it / 6 }
-                        },
-                    ) {
+            // All interactive Compose screens & glass controls live strictly OUTSIDE layerBackdrop
+            NavHost(
+                navController = navController,
+                startDestination = AppRoute.Home,
+                enterTransition = {
+                    fadeIn(tween(GlassMotion.ScreenEnterMs, easing = GlassMotion.SmoothEase)) +
+                        slideInHorizontally(tween(GlassMotion.ScreenEnterMs, easing = GlassMotion.SmoothEase)) { it / 8 }
+                },
+                exitTransition = {
+                    fadeOut(tween(GlassMotion.ScreenExitMs)) +
+                        scaleOut(tween(GlassMotion.ScreenExitMs), targetScale = 0.97f)
+                },
+                popEnterTransition = {
+                    fadeIn(tween(GlassMotion.ScreenEnterMs, easing = GlassMotion.SmoothEase)) +
+                        scaleIn(tween(GlassMotion.ScreenEnterMs, easing = GlassMotion.SmoothEase), initialScale = 0.97f)
+                },
+                popExitTransition = {
+                    fadeOut(tween(GlassMotion.ScreenExitMs)) +
+                        slideOutHorizontally(tween(GlassMotion.ScreenExitMs)) { it / 6 }
+                },
+            ) {
                         composable<AppRoute.Home> {
                             val vm: HomeMviViewModel = viewModel(
                                 factory = remember(appContext) {
@@ -161,6 +165,7 @@ fun CloudStreamPhoneApp() {
                             )
                             val state by vm.state.collectAsStateWithLifecycle()
                             LaunchedEffect(vm) {
+                                vm.refreshIfEmpty()
                                 vm.effects.collect { effect ->
                                     when (effect) {
                                         is HomeEffect.NavigateToDetail -> {
@@ -290,8 +295,6 @@ fun CloudStreamPhoneApp() {
                             )
                         }
                     }
-                }
-            }
 
             // Floating iOS 26 Capsule Dock + Detached Search Orb
             AnimatedVisibility(
