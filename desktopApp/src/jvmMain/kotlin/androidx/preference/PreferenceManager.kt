@@ -1,0 +1,12 @@
+@file:Suppress("unused", "UNUSED_PARAMETER")
+
+package androidx.preference
+
+import android.content.Context
+import android.content.SharedPreferences
+
+object PreferenceManager {
+    @JvmStatic
+    fun getDefaultSharedPreferences(context: Context): SharedPreferences =
+        context.getSharedPreferences("default_preference", Context.MODE_PRIVATE)
+}

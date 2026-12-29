@@ -30,15 +30,20 @@ open class CloudflareKiller : Interceptor {
                 .toMap()
     }
 
-    val savedCookies: MutableMap<String, Map<String, String>> = mutableMapOf()
+    val savedCookies: MutableMap<String, Map<String, String>> = java.util.concurrent.ConcurrentHashMap()
 
     fun getCookieHeaders(url: String): Headers {
         val builder = Headers.Builder()
         WebViewResolver.webViewUserAgent?.let { builder.add("user-agent", it) }
         val host = runCatching { java.net.URI(url).host }.getOrNull()
         val cookies = host?.let { savedCookies[it] }.orEmpty()
-        if (cookies.isNotEmpty()) {
-            builder.add("cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+        val cookieHeader = if (cookies.isNotEmpty()) {
+            cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        } else {
+            runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
+        }
+        if (!cookieHeader.isNullOrBlank()) {
+            builder.add("cookie", cookieHeader)
         }
         return builder.build()
     }
@@ -46,10 +51,14 @@ open class CloudflareKiller : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val cookies = savedCookies[request.url.host]
-        if (cookies.isNullOrEmpty()) {
+        val cookieHeader = if (!cookies.isNullOrEmpty()) {
+            cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        } else {
+            runCatching { android.webkit.CookieManager.getInstance().getCookie(request.url.toString()) }.getOrNull()
+        }
+        if (cookieHeader.isNullOrBlank()) {
             return chain.proceed(request)
         }
-        val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
         val updated = request.newBuilder()
             .header("cookie", cookieHeader)
             .build()

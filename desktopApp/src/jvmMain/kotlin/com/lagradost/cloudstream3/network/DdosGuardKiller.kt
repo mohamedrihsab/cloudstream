@@ -9,15 +9,19 @@ import okhttp3.Response
  * Desktop JVM compatibility shim for Android's `DdosGuardKiller` OkHttp interceptor.
  */
 open class DdosGuardKiller(private val alwaysBypass: Boolean = false) : Interceptor {
-    val savedCookiesMap: MutableMap<String, Map<String, String>> = mutableMapOf()
+    val savedCookiesMap: MutableMap<String, Map<String, String>> = java.util.concurrent.ConcurrentHashMap()
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val cookies = savedCookiesMap[request.url.host]
-        if (cookies.isNullOrEmpty()) {
+        val cookieHeader = if (!cookies.isNullOrEmpty()) {
+            cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        } else {
+            runCatching { android.webkit.CookieManager.getInstance().getCookie(request.url.toString()) }.getOrNull()
+        }
+        if (cookieHeader.isNullOrBlank()) {
             return chain.proceed(request)
         }
-        val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
         return chain.proceed(
             request.newBuilder()
                 .header("cookie", cookieHeader)

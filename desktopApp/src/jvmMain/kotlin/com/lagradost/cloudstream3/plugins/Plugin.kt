@@ -23,3 +23,11 @@ abstract class Plugin : BasePlugin() {
         Log.i(PLUGIN_TAG, "Skipping Android-only VideoClickAction on desktop: $element")
     }
 }
+
+data class PluginData(
+    val internalName: String = "",
+    val url: String? = null,
+    val isOnline: Boolean = true,
+    val filePath: String = "",
+    val version: Int = 1,
+)

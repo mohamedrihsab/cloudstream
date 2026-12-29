@@ -48,6 +48,7 @@ class DesktopRepositoryManager(
     private val archiveInfoCache = ConcurrentHashMap<String, PluginArchiveInfo>()
     private val loadErrors = ConcurrentHashMap<String, String>()
     private val providerNamesByPlugin = ConcurrentHashMap<String, List<String>>()
+    private val pluginFallbackUrls = ConcurrentHashMap<String, String>()
 
     private val _archiveInfos = MutableStateFlow<Map<String, PluginArchiveInfo>>(emptyMap())
     val archiveInfos: StateFlow<Map<String, PluginArchiveInfo>> = _archiveInfos.asStateFlow()
@@ -108,11 +109,8 @@ class DesktopRepositoryManager(
         val resolvedUrl = RepositoryUrlParser.resolveRepoUrl(repository.url)
             ?: throw IllegalArgumentException("Invalid repository URL or shortcode: ${repository.url}")
 
-        val manifestResponse = app.get(RepositoryUrlParser.convertRawGitUrl(resolvedUrl, useProxy))
-        if (!manifestResponse.okhttpResponse.isSuccessful) {
-            throw IllegalStateException("HTTP ${manifestResponse.code} fetching repository manifest")
-        }
-        val manifest = DesktopStorage.decodeJson<RepoManifestJson>(manifestResponse.text)
+        val manifestText = fetchTextWithFallback(resolvedUrl, useProxy, "repository manifest")
+        val manifest = DesktopStorage.decodeJson<RepoManifestJson>(manifestText)
 
         val updatedInfo = RepositoryInfo(
             iconUrl = manifest.iconUrl?.let { resolveRelativeUrl(resolvedUrl, it) } ?: repository.iconUrl,
@@ -131,16 +129,34 @@ class DesktopRepositoryManager(
         updatedInfo to plugins
     }
 
+    private suspend fun fetchTextWithFallback(rawUrl: String, useProxy: Boolean, label: String): String {
+        val candidates = buildDownloadCandidates(rawUrl, useProxy, fallbackUrl = null)
+        var lastError: Throwable? = null
+        for (candidate in candidates) {
+            try {
+                val resp = app.get(candidate)
+                return resp.okhttpResponse.use { okResp ->
+                    if (!okResp.isSuccessful) {
+                        throw IllegalStateException("HTTP ${okResp.code} fetching $label")
+                    }
+                    okResp.body.string()
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        throw (lastError ?: IllegalStateException("Failed fetching $label"))
+    }
+
     private suspend fun fetchPluginLists(pluginListUrls: List<String>, useProxy: Boolean): List<SitePluginJson> {
         val fetchedResults = coroutineScope {
             pluginListUrls.map { listUrl ->
                 async(Dispatchers.IO) {
                     runCatching {
-                        val resp = app.get(RepositoryUrlParser.convertRawGitUrl(listUrl, useProxy))
-                        if (!resp.okhttpResponse.isSuccessful) {
-                            throw IllegalStateException("HTTP ${resp.code} fetching $listUrl")
-                        }
-                        DesktopStorage.decodeJson<List<SitePluginJson>>(resp.text)
+                        val body = fetchTextWithFallback(listUrl, useProxy, listUrl)
+                        DesktopStorage.decodeJson<List<SitePluginJson>>(body)
                     }
                 }
             }.awaitAll()
@@ -169,6 +185,9 @@ class DesktopRepositoryManager(
         val useJar = !site.jarUrl.isNullOrBlank()
         val rawUrl = (if (useJar) site.jarUrl else site.url)?.takeIf { it.isNotBlank() } ?: return null
         val resolvedPluginUrl = resolveRelativeUrl(resolvedRepoUrl, rawUrl)
+        if (useJar && !site.url.isNullOrBlank()) {
+            pluginFallbackUrls[resolvedPluginUrl] = resolveRelativeUrl(resolvedRepoUrl, site.url)
+        }
         val chosenSize = if (useJar) site.jarFileSize ?: site.fileSize else site.fileSize
         val chosenHash = if (useJar) site.jarHash else site.fileHash
         val internalName = site.internalName?.takeIf { it.isNotBlank() }
@@ -268,39 +287,13 @@ class DesktopRepositoryManager(
     ): String = withContext(Dispatchers.IO) {
         pluginsDir.mkdirs()
         val useProxy = settings.general.jsdelivrProxy.get()
-        val resolvedUrl = RepositoryUrlParser.convertRawGitUrl(source.pluginUrl, useProxy)
+        val fallbackUrl = pluginFallbackUrls[source.pluginUrl]
+        val candidates = buildDownloadCandidates(source.pluginUrl, useProxy, fallbackUrl)
         val targetFile = File(pluginsDir, sanitizePluginFileName(source.internalName, source.pluginUrl))
         val tempFile = File.createTempFile(targetFile.name, ".tmp", DesktopPaths.cacheDir)
 
         try {
-            val response = app.get(resolvedUrl).okhttpResponse
-            if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code} downloading ${source.internalName}")
-            }
-            val body = response.body
-            val totalBytes = body.contentLength().takeIf { it > 0L } ?: source.size
-
-            body.byteStream().use { input ->
-                tempFile.outputStream().use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    var downloaded = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        downloadProgress(downloaded, totalBytes)
-                    }
-                }
-            }
-
-            source.digest?.let { expected ->
-                val algo = normalizeDigestAlgorithm(expected.algorithm)
-                val actualBytes = MessageDigest.getInstance(algo).digest(tempFile.readBytes())
-                if (!actualBytes.contentEquals(expected.digest)) {
-                    throw IllegalStateException("Digest mismatch ($algo) for ${source.internalName}")
-                }
-            }
+            downloadWithFallback(source, candidates, tempFile, downloadProgress)
 
             unloadPlugin(targetFile.absolutePath)
             try {
@@ -331,6 +324,59 @@ class DesktopRepositoryManager(
         } finally {
             if (tempFile.exists()) tempFile.delete()
         }
+    }
+
+    private suspend fun downloadWithFallback(
+        source: PluginDownloadSource,
+        candidates: List<String>,
+        tempFile: File,
+        downloadProgress: (Long, Long?) -> Unit,
+    ) {
+        var lastError: Throwable? = null
+        for (candidate in candidates) {
+            try {
+                val expectedDigest = source.digest
+                val digest = expectedDigest?.let { pair ->
+                    val algo = normalizeDigestAlgorithm(pair.algorithm)
+                    runCatching { MessageDigest.getInstance(algo) }.getOrNull()
+                }
+                val resp = app.get(candidate)
+                resp.okhttpResponse.use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("HTTP ${response.code} downloading ${source.internalName}")
+                    }
+                    val body = response.body
+                    val totalBytes = body.contentLength().takeIf { it > 0L } ?: source.size
+
+                    body.byteStream().use { input ->
+                        tempFile.outputStream().use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            var downloaded = 0L
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                digest?.update(buffer, 0, read)
+                                downloaded += read
+                                downloadProgress(downloaded, totalBytes)
+                            }
+                        }
+                    }
+                }
+                if (expectedDigest != null && digest != null) {
+                    val actualBytes = digest.digest()
+                    if (!actualBytes.contentEquals(expectedDigest.digest)) {
+                        throw IllegalStateException("Digest mismatch (${digest.algorithm}) for ${source.internalName}")
+                    }
+                }
+                return
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        throw (lastError ?: IllegalStateException("Failed to download ${source.internalName}"))
     }
 
     override suspend fun updateRepositoryInfo(repository: RepositoryInfo) {
@@ -450,28 +496,38 @@ class DesktopRepositoryManager(
 
         val loader = URLClassLoader(arrayOf(jarFile.toURI().toURL()), this::class.java.classLoader)
         try {
-            val className = info.manifest?.pluginClassName?.takeIf { it.isNotBlank() }
-                ?: discoverPluginClassName(jarFile, loader)
-                ?: error("Could not find a BasePlugin entry class in ${file.name}")
-            val clazz = loader.loadClass(className)
-            val instance = clazz.getDeclaredConstructor().newInstance()
-            require(instance is BasePlugin) { "$className does not extend BasePlugin" }
-            instance.filename = key
-            try {
-                if (instance is CloudStreamPlugin) {
-                    instance.load(androidx.appcompat.app.AppCompatActivity())
-                } else {
-                    instance.load()
+            val hostActivity = androidx.appcompat.app.AppCompatActivity()
+            if (com.lagradost.cloudstream3.CloudStreamApp.context == null) {
+                com.lagradost.cloudstream3.CloudStreamApp.context = hostActivity
+            }
+            if (com.lagradost.cloudstream3.CommonActivity.activity == null) {
+                com.lagradost.cloudstream3.CommonActivity.activity = hostActivity
+            }
+            val instance = withContextClassLoader(loader) {
+                val className = info.manifest?.pluginClassName?.takeIf { it.isNotBlank() }
+                    ?: discoverPluginClassName(jarFile, loader)
+                    ?: error("Could not find a BasePlugin entry class in ${file.name}")
+                val clazz = loader.loadClass(className)
+                val obj = clazz.getDeclaredConstructor().newInstance()
+                require(obj is BasePlugin) { "$className does not extend BasePlugin" }
+                obj.filename = key
+                try {
+                    if (obj is CloudStreamPlugin) {
+                        obj.load(hostActivity)
+                    } else {
+                        obj.load()
+                    }
+                } finally {
+                    val registered = APIHolder.allProviders
+                        .filter { it.sourcePlugin == key }
+                        .map { it.name }
+                    if (registered.isNotEmpty()) {
+                        providerNamesByPlugin[key] = registered
+                        _loadedProviderNames.value = providerNamesByPlugin.toMap()
+                    }
+                    onProvidersChanged()
                 }
-            } finally {
-                val registered = APIHolder.allProviders
-                    .filter { it.sourcePlugin == key }
-                    .map { it.name }
-                if (registered.isNotEmpty()) {
-                    providerNamesByPlugin[key] = registered
-                    _loadedProviderNames.value = providerNamesByPlugin.toMap()
-                }
-                onProvidersChanged()
+                obj
             }
             loadedPlugins[key] = instance to loader
             loadErrors.remove(key)
@@ -502,6 +558,17 @@ class DesktopRepositoryManager(
         if (!loadErrors.containsKey(key)) {
             loadErrors[key] = formatLoadError(err)
             _pluginLoadErrors.value = loadErrors.toMap()
+        }
+    }
+
+    private inline fun <T> withContextClassLoader(loader: ClassLoader, block: () -> T): T {
+        val thread = Thread.currentThread()
+        val prev = thread.contextClassLoader
+        thread.contextClassLoader = loader
+        return try {
+            block()
+        } finally {
+            thread.contextClassLoader = prev
         }
     }
 
@@ -556,17 +623,37 @@ class DesktopRepositoryManager(
     }
 
     private fun formatLoadError(t: Throwable): String {
-        val root = generateSequence(t) { it.cause }.lastOrNull() ?: t
+        val chain = generateSequence(t) { it.cause }.toList()
+        val root = chain.lastOrNull() ?: t
         val raw = root.message?.takeIf { it.isNotBlank() } ?: root::class.simpleName ?: "Load failed"
         return when (root) {
             is NoClassDefFoundError -> "Missing Android/runtime class: $raw"
             is ClassNotFoundException -> "Class not found: $raw"
             is NoSuchMethodError -> "Incompatible API method: $raw"
+            is NoSuchFieldError -> "Incompatible API field: $raw"
+            is LinkageError -> "Bytecode linkage error: $raw"
+            is ExceptionInInitializerError -> "Plugin init failed: $raw"
             else -> raw
         }.take(240)
     }
 
     companion object {
+        fun buildDownloadCandidates(rawUrl: String, useProxy: Boolean, fallbackUrl: String?): List<String> =
+            buildList {
+                if (useProxy) {
+                    val proxied = RepositoryUrlParser.convertRawGitUrl(rawUrl, true)
+                    if (proxied != rawUrl) add(proxied)
+                }
+                add(rawUrl)
+                if (!fallbackUrl.isNullOrBlank() && fallbackUrl != rawUrl) {
+                    if (useProxy) {
+                        val proxiedFallback = RepositoryUrlParser.convertRawGitUrl(fallbackUrl, true)
+                        if (proxiedFallback != fallbackUrl) add(proxiedFallback)
+                    }
+                    add(fallbackUrl)
+                }
+            }.distinct()
+
         fun resolveRelativeUrl(baseUrl: String, candidate: String): String {
             val trimmed = candidate.trim().replace(" ", "%20")
             if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {

@@ -1,0 +1,21 @@
+@file:Suppress("unused", "UNUSED_PARAMETER")
+
+package android.widget
+
+import android.content.Context
+
+open class Toast {
+    open fun show() = Unit
+    open fun cancel() = Unit
+    open fun setText(s: CharSequence?) = Unit
+    open fun setText(resId: Int) = Unit
+    open fun setDuration(duration: Int) = Unit
+
+    companion object {
+        const val LENGTH_SHORT = 0
+        const val LENGTH_LONG = 1
+
+        @JvmStatic fun makeText(context: Context?, text: CharSequence?, duration: Int): Toast = Toast()
+        @JvmStatic fun makeText(context: Context?, resId: Int, duration: Int): Toast = Toast()
+    }
+}

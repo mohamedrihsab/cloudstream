@@ -22,7 +22,7 @@ object DataStore {
     fun Context.getDefaultSharedPrefs(): SharedPreferences =
         getSharedPreferences("default_preference", 0)
 
-    fun Context.getKeys(folder: String): List<String> = emptyList()
+    fun Context.getKeys(folder: String): List<String> = CloudStreamApp.getKeys(folder)
 
     fun Context.containsKey(folder: String, path: String): Boolean =
         containsKey(getFolderName(folder, path))

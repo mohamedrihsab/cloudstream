@@ -33,3 +33,18 @@ open class Okrulink : OkRuSSL() {
     override var name: String = "Okrulink"
     override var mainUrl: String = "https://ok.ru"
 }
+
+open class GMPlayer : ExtractorApi() {
+    override val name: String = "GMPlayer"
+    override val mainUrl: String = "https://gmplayer.cc"
+    override val requiresReferer: Boolean = false
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit,
+    ) {
+        // Legacy extractor removed upstream; no-op shim keeps plugins referencing it loadable.
+    }
+}

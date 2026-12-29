@@ -65,6 +65,12 @@ open class CloudStreamApp {
             toRemove.forEach { kvStore.remove(it) }
             return toRemove.size
         }
+
+        @JvmStatic
+        fun getKeys(folder: String): List<String> {
+            val prefix = "$folder/"
+            return kvStore.keys.filter { it.startsWith(prefix) }
+        }
     }
 }
 
@@ -105,5 +111,8 @@ open class AcraApplication : CloudStreamApp() {
 
         @JvmStatic
         fun removeKeys(folder: String): Int = CloudStreamApp.removeKeys(folder)
+
+        @JvmStatic
+        fun getKeys(folder: String): List<String> = CloudStreamApp.getKeys(folder)
     }
 }

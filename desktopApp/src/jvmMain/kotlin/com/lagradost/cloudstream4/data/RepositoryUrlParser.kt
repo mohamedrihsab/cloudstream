@@ -9,12 +9,13 @@ object RepositoryUrlParser {
     private val HTTP_REGEX = Regex("^https?://", RegexOption.IGNORE_CASE)
     private val REPO_SCHEME_REGEX = Regex("^(cloudstreamrepo://|https://cs\\.repo/\\??)", RegexOption.IGNORE_CASE)
     private val SHORTCODE_REGEX = Regex("^[a-zA-Z0-9!_-]+$")
-    private val GH_RAW_REGEX = Regex("^https://raw\\.githubusercontent\\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/(.*)$")
+    private val GH_RAW_REGEX = Regex("^https://raw\\.githubusercontent\\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/(?:refs/(?:heads|tags)/)?(.*)$")
+    private val GH_BLOB_REGEX = Regex("^https://github\\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/blob/(.*)$")
 
     fun normalizeUrl(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        return when {
+        val normalized = when {
             REPO_SCHEME_REGEX.containsMatchIn(trimmed) -> {
                 val stripped = trimmed.replace(REPO_SCHEME_REGEX, "")
                 if (stripped.isBlank()) null
@@ -23,7 +24,11 @@ object RepositoryUrlParser {
             }
             HTTP_REGEX.containsMatchIn(trimmed) -> trimmed
             else -> null
-        }
+        } ?: return null
+        return GH_BLOB_REGEX.matchEntire(normalized)?.let { m ->
+            val (user, repo, rest) = m.destructured
+            "https://raw.githubusercontent.com/$user/$repo/$rest"
+        } ?: normalized
     }
 
     fun isShortcode(raw: String): Boolean {
