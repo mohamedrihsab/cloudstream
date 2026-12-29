@@ -353,13 +353,16 @@ private class VlcjInbuiltBackend(
         if (nowNs - lastEmitNs < 30_000_000L) return@RenderCallback
         synchronized(frameLock) {
             if (released.get()) return@RenderCallback
-            val needed = bufferFormat.width * bufferFormat.height * 4
+            val w = bufferFormat.width
+            val h = bufferFormat.height
+            val rowBytes = w * 4
+            val needed = rowBytes * h
             if (stagingBytes.size != needed || needed <= 0) return@RenderCallback
+            val pitch = bufferFormat.pitches?.firstOrNull()?.takeIf { it >= rowBytes } ?: rowBytes
             buf.rewind()
-            val toCopy = minOf(buf.remaining(), stagingBytes.size)
-            buf.get(stagingBytes, 0, toCopy)
-            frameWidth = bufferFormat.width
-            frameHeight = bufferFormat.height
+            copyRgbaRows(buf, stagingBytes, rowBytes, h, pitch)
+            frameWidth = w
+            frameHeight = h
             hasNewFrame = true
         }
         lastEmitNs = nowNs
@@ -387,6 +390,7 @@ private class VlcjInbuiltBackend(
             hasNewFrame = false
         }
         if (uiBitmapW != w || uiBitmapH != h || uiBitmaps[0] == null || uiBitmaps[1] == null) {
+            val stale = listOfNotNull(uiBitmaps[0], uiBitmaps[1])
             val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
             for (i in 0..1) {
                 val b = Bitmap().apply { allocPixels(info) }
@@ -396,6 +400,11 @@ private class VlcjInbuiltBackend(
             uiBitmapW = w
             uiBitmapH = h
             uiBufferIdx = 0
+            if (stale.isNotEmpty()) {
+                javax.swing.SwingUtilities.invokeLater {
+                    stale.forEach { runCatching { it.close() } }
+                }
+            }
         }
         val idx = uiBufferIdx
         val bmp = uiBitmaps[idx] ?: return currentFrame
@@ -456,7 +465,6 @@ private class VlcjInbuiltBackend(
             val options = buildList {
                 add(":network-caching=$cacheMs")
                 add(":http-reconnect")
-                add(":http-continuous")
                 add(":http-user-agent=$ua")
                 if (!ref.isNullOrBlank()) add(":http-referrer=$ref")
                 if (startPositionSeconds > 0L) add(":start-time=$startPositionSeconds")
@@ -480,20 +488,26 @@ private class VlcjInbuiltBackend(
 
     private fun ensurePlayerInitialized(preloadSeconds: Int) {
         if (mediaPlayer != null) return
+        // Wait for any previous libVLC instance teardown so two native heaps never overlap
+        runCatching { lastReleaseFuture?.get(3L, java.util.concurrent.TimeUnit.SECONDS) }
         val cacheMs = preloadSeconds.coerceIn(5, 60) * 1000
+        val baseArgs = arrayOf(
+            "--no-video-title-show",
+            "--no-osd",
+            "--network-caching=$cacheMs",
+            "--live-caching=$cacheMs",
+            "--file-caching=1500",
+            "--disc-caching=1500",
+            "--drop-late-frames",
+            "--skip-frames",
+            "--avcodec-threads=0",
+            "--http-reconnect",
+            "--quiet",
+        )
         val f = runCatching {
-            MediaPlayerFactory(
-                "--no-video-title-show",
-                "--no-osd",
-                "--network-caching=$cacheMs",
-                "--live-caching=$cacheMs",
-                "--file-caching=1500",
-                "--avcodec-threads=4",
-                "--avcodec-hw=none",
-                "--http-reconnect",
-                "--clock-jitter=0",
-                "--quiet",
-            )
+            MediaPlayerFactory(*baseArgs, "--avcodec-hw=any")
+        }.recoverCatching {
+            MediaPlayerFactory(*baseArgs, "--avcodec-hw=none")
         }.getOrElse {
             MediaPlayerFactory("--no-video-title-show", "--no-osd", "--quiet")
         }
@@ -695,21 +709,60 @@ private class VlcjInbuiltBackend(
         }
         uiCopyBytes = ByteArray(0)
         currentFrame = null
+        val staleBitmaps = listOfNotNull(uiBitmaps[0], uiBitmaps[1])
         uiImages[0] = null
         uiImages[1] = null
         uiBitmaps[0] = null
         uiBitmaps[1] = null
         uiBitmapW = 0
         uiBitmapH = 0
-        // Release native VLC handles asynchronously on a daemon thread so closing never freezes the UI
-        Thread({
+        if (staleBitmaps.isNotEmpty()) {
+            javax.swing.SwingUtilities.invokeLater {
+                staleBitmaps.forEach { runCatching { it.close() } }
+            }
+        }
+        // Serialize native VLC teardown so opening a new stream never overlaps two native libVLC heaps
+        lastReleaseFuture = vlcTeardownExecutor.submit {
             runCatching { mp?.controls()?.stop() }
             runCatching { mp?.release() }
             runCatching { fac?.release() }
-        }, "cloudstream-vlc-release").apply {
-            isDaemon = true
-            start()
         }
+    }
+
+    companion object {
+        private val vlcTeardownExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "cloudstream-vlc-release").apply { isDaemon = true }
+        }
+
+        @Volatile
+        private var lastReleaseFuture: java.util.concurrent.Future<*>? = null
+    }
+}
+
+/**
+ * Copies a decoded RV32/BGRA frame from [src] into tightly packed [dst], honoring row [pitch]
+ * so padded libVLC decoder strides never cause diagonal smearing or color corruption.
+ */
+internal fun copyRgbaRows(
+    src: ByteBuffer,
+    dst: ByteArray,
+    rowBytes: Int,
+    height: Int,
+    pitch: Int,
+) {
+    if (rowBytes <= 0 || height <= 0 || dst.size < rowBytes * height) return
+    val srcLimit = src.limit()
+    if (pitch <= rowBytes) {
+        val toCopy = minOf(src.remaining(), rowBytes * height)
+        if (toCopy > 0) src.get(dst, 0, toCopy)
+        return
+    }
+    for (row in 0 until height) {
+        val srcPos = row * pitch
+        if (srcPos >= srcLimit) break
+        src.position(srcPos)
+        val toCopy = minOf(rowBytes, srcLimit - srcPos)
+        src.get(dst, row * rowBytes, toCopy)
     }
 }
 

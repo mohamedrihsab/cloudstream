@@ -117,13 +117,16 @@ object ExternalPlayerLauncher {
         return candidate
     }
 
+    internal fun resolveEffectiveExternalKind(kind: DesktopPlayerKind): DesktopPlayerKind =
+        if (kind == DesktopPlayerKind.Inbuilt) DesktopPlayerKind.Auto else kind
+
     fun launch(
         request: PlaybackRequest,
         prefs: DesktopPreferences,
         onProgress: ((MpvProgressUpdate) -> Unit)? = null,
         onFinished: ((MpvProgressUpdate?) -> Unit)? = null,
     ): Result<String> = runCatching {
-        val kind = prefs.resolvedPlayerKind()
+        val kind = resolveEffectiveExternalKind(prefs.resolvedPlayerKind())
         val fullscreen = request.fullscreen || prefs.preferFullscreen.get()
         val fullReq = request.copy(fullscreen = fullscreen)
 

@@ -262,7 +262,6 @@ fun InbuiltPlayerScreen(
             desktopPrefs.playerDefaultSpeed.set(s.speed.toString())
         }
         backend.release()
-        com.lagradost.cloudstream4.WindowsNativeBridge.trimWorkingSet()
     }
 
     LaunchedEffect(state.isPlaying) {

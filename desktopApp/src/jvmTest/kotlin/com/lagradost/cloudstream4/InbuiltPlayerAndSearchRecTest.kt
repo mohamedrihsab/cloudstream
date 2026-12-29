@@ -346,5 +346,50 @@ class InbuiltPlayerAndSearchRecTest {
         WindowsNativeBridge.setPlaybackActive(false)
         WindowsNativeBridge.trimWorkingSet()
     }
+
+    @Test
+    fun `ExternalPlayerLauncher maps Inbuilt to Auto so fallback never throws not detected`() {
+        assertEquals(
+            DesktopPlayerKind.Auto,
+            com.lagradost.cloudstream4.player.ExternalPlayerLauncher.resolveEffectiveExternalKind(DesktopPlayerKind.Inbuilt),
+        )
+        assertEquals(
+            DesktopPlayerKind.Mpv,
+            com.lagradost.cloudstream4.player.ExternalPlayerLauncher.resolveEffectiveExternalKind(DesktopPlayerKind.Mpv),
+        )
+        assertEquals(
+            DesktopPlayerKind.Vlc,
+            com.lagradost.cloudstream4.player.ExternalPlayerLauncher.resolveEffectiveExternalKind(DesktopPlayerKind.Vlc),
+        )
+    }
+
+    @Test
+    fun `copyRgbaRows strips decoder row padding when pitch exceeds width times four`() {
+        val rowBytes = 8 // 2 pixels * 4 bytes
+        val height = 2
+        val pitch = 12 // 4 padding bytes per row
+        val src = java.nio.ByteBuffer.wrap(
+            byteArrayOf(
+                1, 2, 3, 4, 5, 6, 7, 8, 99, 99, 99, 99,
+                11, 12, 13, 14, 15, 16, 17, 18, 88, 88, 88, 88,
+            ),
+        )
+        val dst = ByteArray(rowBytes * height)
+        com.lagradost.cloudstream4.player.copyRgbaRows(src, dst, rowBytes, height, pitch)
+        assertEquals(
+            listOf<Byte>(1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16, 17, 18),
+            dst.toList(),
+        )
+
+        val packedSrc = java.nio.ByteBuffer.wrap(
+            byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
+        )
+        val packedDst = ByteArray(rowBytes * height)
+        com.lagradost.cloudstream4.player.copyRgbaRows(packedSrc, packedDst, rowBytes, height, rowBytes)
+        assertEquals(
+            (1..16).map { it.toByte() },
+            packedDst.toList(),
+        )
+    }
 }
 

@@ -394,8 +394,7 @@ fun CloudStreamDesktopApp(
             windowController = windowController,
             onRegisterCloseHook = onRegisterCloseHook,
             onOpenExternalFallback = { req ->
-                activePlayerSession = null
-                launchDesktopPlayerWithTracking(
+                val result = launchDesktopPlayerWithTracking(
                     request = req,
                     desktopPrefs = desktopPrefs,
                     libraryStore = libraryStore,
@@ -411,6 +410,9 @@ fun CloudStreamDesktopApp(
                     posterUrl = playerSession.posterUrl,
                     onNotify = ::notify,
                 )
+                if (result.isSuccess) {
+                    activePlayerSession = null
+                }
             },
             onClose = { activePlayerSession = null },
             onNotify = ::notify,
