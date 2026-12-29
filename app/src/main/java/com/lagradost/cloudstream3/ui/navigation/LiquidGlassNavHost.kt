@@ -41,7 +41,7 @@ import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainActivityScreen
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.newMovieSearchResponse
-import com.lagradost.cloudstream3.ui.account.AccountSelectActivity
+import com.lagradost.cloudstream3.ui.account.AccountSelectActivity2
 import com.lagradost.cloudstream3.ui.designsystem.components.AmbientWash
 import com.lagradost.cloudstream3.ui.designsystem.components.GlassDockWithSearchOrb
 import com.lagradost.cloudstream3.ui.designsystem.motion.GlassMotion
@@ -186,11 +186,13 @@ fun CloudStreamPhoneApp() {
                                 state = state,
                                 onEvent = vm::onEvent,
                                 onOpenAccount = {
-                                    context.startActivity(
-                                        Intent(context, AccountSelectActivity::class.java).apply {
-                                            putExtra("isFromMainActivity", true)
-                                        },
-                                    )
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(context, AccountSelectActivity2::class.java).apply {
+                                                putExtra(AccountSelectActivity2.IS_FROM_MAIN_ACTIVITY, true)
+                                            },
+                                        )
+                                    }
                                 },
                                 onManageExtensions = { navController.navigate(AppRoute.Extensions) },
                             )

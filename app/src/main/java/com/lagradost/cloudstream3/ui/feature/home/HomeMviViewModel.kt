@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.recommendations.AndroidRecommendationEngine
@@ -47,9 +48,35 @@ class HomeMviViewModel(
     private var loadJob: Job? = null
     private var forYouJob: Job? = null
 
+    private val onPluginsLoaded: (Boolean) -> Unit = { _ ->
+        viewModelScope.launch {
+            refreshProvidersList()
+            val current = _state.value
+            if (current.activeProviderName.isBlank() || (current.rows.isEmpty() && !current.isLoading)) {
+                loadInitialProvider()
+            }
+        }
+    }
+
+    private val onAccountReloaded: (Boolean) -> Unit = { _ ->
+        viewModelScope.launch {
+            refreshAccount()
+            refreshProvidersList()
+            loadInitialProvider()
+        }
+    }
+
     init {
+        MainActivity.afterPluginsLoadedEvent += onPluginsLoaded
+        MainActivity.reloadAccountEvent += onAccountReloaded
         refreshAccount()
         loadInitialProvider()
+    }
+
+    override fun onCleared() {
+        MainActivity.afterPluginsLoadedEvent -= onPluginsLoaded
+        MainActivity.reloadAccountEvent -= onAccountReloaded
+        super.onCleared()
     }
 
     fun onEvent(event: HomeEvent) {

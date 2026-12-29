@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.recommendations.ForYouCategory
@@ -273,16 +275,15 @@ fun HomeScreen(
                 ),
         )
 
-        // Floating Hero Top Bar: Centered `Discover | For You` Glass Pill + Account Avatar Orb
+        // Floating Hero Top Bar: `Discover | For You` Glass Pill + Source Pill + Account Avatar Orb
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
-            Spacer(modifier = Modifier.width(42.dp))
             GlassSegmentedPill(
                 options = listOf(
                     stringResource(R.string.home_tab_browse),
@@ -296,12 +297,38 @@ fun HomeScreen(
                         )
                     )
                 },
-                modifier = Modifier.width(204.dp),
+                modifier = Modifier.width(172.dp),
             )
+            Spacer(modifier = Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .height(38.dp)
+                    .widthIn(max = 112.dp)
+                    .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true)
+                    .clickable { onEvent(HomeEvent.SetProviderSheetVisible(true)) }
+                    .padding(horizontal = 11.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(GlassShapes.Pill)
+                        .background(tokens.accent),
+                )
+                Text(
+                    text = state.activeProviderName.ifBlank { "Source" },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(38.dp)
                     .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true)
                     .clickable(onClick = onOpenAccount),
             ) {

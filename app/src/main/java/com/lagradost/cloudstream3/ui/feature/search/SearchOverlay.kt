@@ -70,18 +70,23 @@ import com.lagradost.cloudstream3.ui.feature.home.MediaCardUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class SearchCategoryFilter(val label: String) {
     All("All"),
@@ -156,43 +161,90 @@ class SearchMviViewModel(
     }
 
     private suspend fun executeSearch(query: String) {
-        _state.update { it.copy(isSearching = true) }
+        rawGroups = emptyList()
+        _state.update { it.copy(isSearching = true, groups = persistentListOf()) }
         val apis = withContext(Dispatchers.IO) {
             runCatching {
-                APIHolder.apis.withLock { APIHolder.apis.filter { it.supportedTypes.isNotEmpty() } }
+                APIHolder.apis.withLock {
+                    APIHolder.apis.filter { it.supportedTypes.isNotEmpty() }.ifEmpty { APIHolder.apis.toList() }
+                }
             }.getOrDefault(emptyList())
         }
-        val results = withContext(Dispatchers.IO) {
-            coroutineScope {
-                apis.take(14).map { api ->
-                    async {
-                        val resp = runCatching { APIRepository(api).search(query, 1) }.getOrNull()
-                        val list = (resp as? Resource.Success)?.value?.items.orEmpty()
-                        if (list.isEmpty()) null else SearchProviderGroupUi(
-                            providerName = api.name,
-                            items = list.map { sr ->
-                                MediaCardUi(
-                                    id = "s_${api.name}_${sr.url}",
-                                    title = sr.name,
-                                    url = sr.url,
-                                    apiName = sr.apiName,
-                                    posterUrl = sr.posterUrl,
-                                    subtitle = sr.type?.name,
-                                    typeLabel = sr.type?.name.orEmpty(),
+        if (apis.isEmpty()) {
+            _state.update { it.copy(isSearching = false, groups = persistentListOf()) }
+            return
+        }
+        val mutex = Mutex()
+        val accumulated = mutableListOf<SearchProviderGroupUi>()
+        val semaphore = Semaphore(6)
+        try {
+            withContext(Dispatchers.IO) {
+                supervisorScope {
+                    apis.take(18).map { api ->
+                        launch {
+                            val group = semaphore.withPermit {
+                                val resp = try {
+                                    withTimeoutOrNull(PROVIDER_SEARCH_TIMEOUT_MS) {
+                                        APIRepository(api).search(query, 1)
+                                    }
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                val list = (resp as? Resource.Success)?.value?.items.orEmpty()
+                                if (list.isEmpty()) null else SearchProviderGroupUi(
+                                    providerName = api.name,
+                                    items = list.map { sr ->
+                                        MediaCardUi(
+                                            id = "s_${api.name}_${sr.url}",
+                                            title = sr.name,
+                                            url = sr.url,
+                                            apiName = sr.apiName,
+                                            posterUrl = sr.posterUrl,
+                                            subtitle = sr.type?.name,
+                                            typeLabel = sr.type?.name.orEmpty(),
+                                        )
+                                    }.toImmutableList(),
                                 )
-                            }.toImmutableList(),
-                        )
-                    }
-                }.awaitAll().filterNotNull()
+                            }
+                            if (group != null) {
+                                val snapshot = mutex.withLock {
+                                    accumulated.add(group)
+                                    accumulated.toList()
+                                }
+                                rawGroups = snapshot
+                                _state.update { current ->
+                                    if (current.query.trim() == query) {
+                                        current.copy(groups = applyFilter(snapshot, current.filter))
+                                    } else {
+                                        current
+                                    }
+                                }
+                            }
+                        }
+                    }.joinAll()
+                }
             }
+            _state.update { current ->
+                if (current.query.trim() == query) {
+                    current.copy(
+                        isSearching = false,
+                        groups = applyFilter(rawGroups, current.filter),
+                    )
+                } else {
+                    current
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            _state.update { it.copy(isSearching = false) }
         }
-        rawGroups = results
-        _state.update { current ->
-            current.copy(
-                isSearching = false,
-                groups = applyFilter(results, current.filter),
-            )
-        }
+    }
+
+    private companion object {
+        const val PROVIDER_SEARCH_TIMEOUT_MS = 7_000L
     }
 
     private fun applyFilter(
@@ -323,6 +375,26 @@ fun SearchOverlay(
                                 contentPadding = PaddingValues(bottom = 14.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
+                                if (state.isSearching) {
+                                    item(key = "streaming_indicator") {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = tokens.accent,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = "Searching more providers…",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = tokens.foregroundMuted,
+                                            )
+                                        }
+                                    }
+                                }
                                 items(state.groups, key = { it.providerName }) { group ->
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
