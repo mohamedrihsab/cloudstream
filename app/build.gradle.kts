@@ -154,6 +154,7 @@ android {
         }
         debug {
             isDebuggable = true
+            isPseudoLocalesEnabled = true
             applicationIdSuffix = ".debug"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

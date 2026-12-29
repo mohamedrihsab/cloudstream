@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.integerArrayResource
 import androidx.compose.ui.res.painterResource
@@ -123,6 +124,11 @@ object SettingsGeneralScreen : SearchableSettings {
                     icon = painterResource(R.drawable.language_korean_latin_24px),
                     onValueChanged = { value ->
                         settings.general.locale.set(value)
+                        runCatching {
+                            androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+                                androidx.core.os.LocaleListCompat.forLanguageTags(value)
+                            )
+                        }
                         activity?.recreate()
                         return@ListPreference false
                     },
@@ -286,43 +292,86 @@ object SettingsGeneralScreen : SearchableSettings {
                 )
             ),
             Preference.PreferenceGroup(
-                title = "On-Device Recommendations & Privacy",
+                title = stringResource(R.string.pref_category_recommendations_privacy),
                 preferenceItems = persistentListOf(
-                    Preference.PreferenceItem.TextPreference(
-                        title = "Pause Local Taste Learning",
-                        subtitle = if (com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isLearningPaused(context)) {
-                            "Paused — tap to resume local genre/cast learning"
-                        } else {
-                            "Active (100% on-device) — tap to pause"
-                        },
-                        icon = painterResource(R.drawable.encrypted_24px),
-                        onClick = {
-                            val next = !com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isLearningPaused(context)
-                            com.lagradost.cloudstream3.recommendations.AndroidTasteStore.setLearningPaused(context, next)
-                            showToast(if (next) "Taste learning paused" else "Taste learning resumed")
+                    Preference.PreferenceItem.CustomPreference(
+                        title = stringResource(R.string.pref_pause_taste_title),
+                        content = {
+                            val paused by com.lagradost.cloudstream3.recommendations.AndroidTasteStore.learningPausedFlow
+                                .collectAsStateWithLifecycle()
+                            // Ensure initial SharedPreferences value is synced once.
+                            androidx.compose.runtime.LaunchedEffect(context) {
+                                com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isLearningPaused(context)
+                            }
+                            com.mihon.presentation.settings.widget.SwitchPreferenceWidget(
+                                title = stringResource(R.string.pref_pause_taste_title),
+                                subtitle = stringResource(
+                                    if (paused) R.string.pref_pause_taste_desc_paused
+                                    else R.string.pref_pause_taste_desc_active
+                                ),
+                                icon = painterResource(R.drawable.encrypted_24px),
+                                checked = paused,
+                                onCheckedChanged = { next ->
+                                    com.lagradost.cloudstream3.recommendations.AndroidTasteStore.setLearningPaused(context, next)
+                                    showToast(
+                                        if (next) R.string.for_you_learning_paused_toast
+                                        else R.string.for_you_learning_resumed_toast
+                                    )
+                                },
+                            )
                         }
                     ),
-                    Preference.PreferenceItem.TextPreference(
-                        title = "Private Search (Incognito)",
-                        subtitle = if (com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(context)) {
-                            "Enabled — searches are not saved to history"
-                        } else {
-                            "Disabled — tap to enable private search"
-                        },
-                        icon = painterResource(R.drawable.search_icon),
-                        onClick = {
-                            val next = !com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(context)
-                            com.lagradost.cloudstream3.recommendations.AndroidTasteStore.setIncognitoSearch(context, next)
-                            showToast(if (next) "Private search enabled" else "Private search disabled")
+                    Preference.PreferenceItem.CustomPreference(
+                        title = stringResource(R.string.pref_private_search_title),
+                        content = {
+                            val incognito by com.lagradost.cloudstream3.recommendations.AndroidTasteStore.incognitoSearchFlow
+                                .collectAsStateWithLifecycle()
+                            androidx.compose.runtime.LaunchedEffect(context) {
+                                com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(context)
+                            }
+                            com.mihon.presentation.settings.widget.SwitchPreferenceWidget(
+                                title = stringResource(R.string.pref_private_search_title),
+                                subtitle = stringResource(
+                                    if (incognito) R.string.pref_private_search_desc_on
+                                    else R.string.pref_private_search_desc_off
+                                ),
+                                icon = painterResource(R.drawable.ic_baseline_visibility_off_24),
+                                checked = incognito,
+                                onCheckedChanged = { next ->
+                                    com.lagradost.cloudstream3.recommendations.AndroidTasteStore.setIncognitoSearch(context, next)
+                                    showToast(
+                                        if (next) R.string.pref_private_search_enabled_toast
+                                        else R.string.pref_private_search_disabled_toast
+                                    )
+                                },
+                            )
                         }
                     ),
-                    Preference.PreferenceItem.TextPreference(
-                        title = "Reset Local Taste Profile",
-                        subtitle = "Clear locally learned genre, actor, and era weights",
-                        icon = painterResource(R.drawable.movie_edit_24px),
-                        onClick = {
-                            com.lagradost.cloudstream3.recommendations.AndroidTasteStore.getInstance(context).clearAll()
-                            showToast("Local taste profile cleared")
+                    Preference.PreferenceItem.CustomPreference(
+                        title = stringResource(R.string.pref_reset_taste_title),
+                        content = {
+                            var showResetConfirm by remember { mutableStateOf(false) }
+                            if (showResetConfirm) {
+                                ActionDialog(
+                                    icon = painterResource(R.drawable.ic_baseline_delete_outline_24),
+                                    title = stringResource(R.string.for_you_reset_title),
+                                    text = stringResource(R.string.for_you_reset_message),
+                                    confirmText = stringResource(R.string.for_you_reset_action),
+                                    dismissText = stringResource(R.string.cancel),
+                                    dismiss = { showResetConfirm = false },
+                                    confirm = {
+                                        showResetConfirm = false
+                                        com.lagradost.cloudstream3.recommendations.AndroidTasteStore.getInstance(context).clearAll()
+                                        showToast(R.string.for_you_reset_done)
+                                    },
+                                )
+                            }
+                            com.mihon.presentation.settings.widget.TextPreferenceWidget(
+                                title = stringResource(R.string.pref_reset_taste_title),
+                                subtitle = stringResource(R.string.pref_reset_taste_desc),
+                                icon = painterResource(R.drawable.ic_baseline_delete_outline_24),
+                                onPreferenceClick = { showResetConfirm = true },
+                            )
                         }
                     ),
                 )

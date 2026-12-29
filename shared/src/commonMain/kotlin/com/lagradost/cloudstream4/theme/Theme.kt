@@ -73,6 +73,11 @@ fun modeToTheme(mode : CloudStreamThemeMode, primaryColor: CloudStreamPrimaryCol
     return color
 }
 
+private fun contrastingOn(color: Color): Color {
+    val luminance = 0.2126f * color.red + 0.7152f * color.green + 0.0722f * color.blue
+    return if (luminance > 0.55f) Color(0xFF101218) else Color.White
+}
+
 private fun CloudStreamColorScheme.toMaterial3ColorScheme() = if (isLight) {
     lightColorScheme(
         primary = primary,
@@ -83,7 +88,7 @@ private fun CloudStreamColorScheme.toMaterial3ColorScheme() = if (isLight) {
         onBackground = onBackground,
         onSurface = onBackground,
         onSurfaceVariant = onSurfaceVariant,
-        onPrimary = Color.White,
+        onPrimary = contrastingOn(primary),
     )
 } else {
     darkColorScheme(
@@ -95,7 +100,7 @@ private fun CloudStreamColorScheme.toMaterial3ColorScheme() = if (isLight) {
         onBackground = onBackground,
         onSurface = onBackground,
         onSurfaceVariant = onSurfaceVariant,
-        onPrimary = Color.White,
+        onPrimary = contrastingOn(primary),
     )
 }
 

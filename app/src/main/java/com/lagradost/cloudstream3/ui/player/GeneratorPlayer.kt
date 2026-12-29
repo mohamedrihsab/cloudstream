@@ -1742,6 +1742,7 @@ class GeneratorPlayer : FullScreenPlayer() {
     var maxEpisodeSet: Int? = null
     var hasRequestedStamps: Boolean = false
     private var lastRecordedPosition: Long = 0L
+    private var lastTasteEngagementMs: Long = 0L
 
     override fun playerPositionChanged(position: Long, duration: Long) {
         shownTimestamp?.let { shown ->
@@ -1795,6 +1796,27 @@ class GeneratorPlayer : FullScreenPlayer() {
             currentMeta,
             nextMeta
         )
+
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastTasteEngagementMs >= 30_000L && position >= 10_000L) {
+            val episodeMeta = currentMeta as? ResultEpisode
+            val ctx = context?.applicationContext
+            if (episodeMeta != null && ctx != null) {
+                lastTasteEngagementMs = nowMs
+                val lang = com.lagradost.cloudstream3.APIHolder
+                    .getApiFromNameNull(episodeMeta.apiName)?.lang.orEmpty()
+                val store = com.lagradost.cloudstream3.recommendations.AndroidTasteStore.getInstance(ctx)
+                val paused = com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isLearningPaused(ctx)
+                store.recordPlaybackEngagement(
+                    apiName = episodeMeta.apiName,
+                    language = lang,
+                    positionSeconds = position / 1000L,
+                    durationSeconds = duration / 1000L,
+                    paused = paused,
+                    isNsfw = episodeMeta.tvType == TvType.NSFW,
+                )
+            }
+        }
 
         var isOpVisible = false
         when (val meta = currentMeta) {

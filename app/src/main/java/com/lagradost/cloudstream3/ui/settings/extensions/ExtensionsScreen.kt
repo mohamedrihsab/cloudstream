@@ -109,6 +109,7 @@ import com.lagradost.cloudstream3.ui.settings.extensions.RepoAdapter.Companion.S
 import com.lagradost.cloudstream3.utils.SubtitleHelper.fromTagToLanguageName
 import com.lagradost.cloudstream3.utils.SubtitleHelper.getNameNextToFlagEmoji
 import com.lagradost.cloudstream3.utils.UIHelper.navigate
+import com.lagradost.cloudstream3.utils.formatIcuString
 import com.lagradost.cloudstream4.compose.ActionDialog
 import com.lagradost.cloudstream4.compose.BlackButton
 import com.lagradost.cloudstream4.compose.BlackTextField
@@ -1420,7 +1421,9 @@ object ExtensionsScreen : Screen {
         var bulkUrls by remember { mutableStateOf("") }
         var bulkImporting by remember { mutableStateOf(false) }
         var bulkStatus by remember { mutableStateOf<String?>(null) }
+        var bulkErrors by remember { mutableStateOf<List<String>>(emptyList()) }
         val scope = rememberCoroutineScope()
+        val ctx = androidx.compose.ui.platform.LocalContext.current
 
         AlertDialog(
             containerColor = MaterialTheme.colorScheme.background,
@@ -1430,25 +1433,39 @@ object ExtensionsScreen : Screen {
             confirmButton = {
                 if (bulkMode) {
                     WhiteButton(
-                        text = if (bulkImporting) "Importing..." else "Import All",
+                        text = stringResource(
+                            if (bulkImporting) R.string.bulk_import_importing else R.string.bulk_import_action
+                        ),
                         onClick = {
                             if (bulkImporting) return@WhiteButton
-                            val urls = bulkUrls
-                                .split('\n', '\r', ',', ' ')
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                                .distinct()
-                            if (urls.isEmpty()) {
-                                bulkStatus = "Paste one or more repository URLs."
+                            val parsed = BulkRepoImportParser.parse(bulkUrls)
+                            if (parsed.validUrls.isEmpty()) {
+                                bulkStatus = ctx.getString(R.string.bulk_import_empty_error)
+                                bulkErrors = parsed.invalidEntries.take(5)
                                 return@WhiteButton
                             }
                             bulkImporting = true
-                            bulkStatus = "Importing ${urls.size} repository(ies)..."
+                            bulkErrors = emptyList()
+                            bulkStatus = ctx.formatIcuString(R.string.bulk_import_progress, "count" to parsed.validUrls.size)
                             scope.launch {
+                                val existingUrls = AndroidRepositoryManager.getRepositories()
+                                    .mapTo(hashSetOf()) { it.url.trim().lowercase() }
                                 var added = 0
+                                var skipped = 0
                                 var failed = 0
+                                val failures = mutableListOf<String>()
+                                if (parsed.invalidEntries.isNotEmpty()) {
+                                    failures += ctx.formatIcuString(
+                                        R.string.bulk_import_invalid_count,
+                                        "count" to parsed.invalidEntries.size,
+                                    )
+                                }
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    for (rawUrl in urls) {
+                                    for (rawUrl in parsed.validUrls) {
+                                        if (rawUrl.lowercase() in existingUrls) {
+                                            skipped++
+                                            continue
+                                        }
                                         val res = runCatching {
                                             AndroidRepositoryManager.getPlugins(
                                                 com.lagradost.cloudstream4.viewmodels.RepositoryInfo(
@@ -1460,19 +1477,29 @@ object ExtensionsScreen : Screen {
                                                 kotlin.uuid.Uuid.random(),
                                             )
                                         }
-                                        if (res.isSuccess) added++ else failed++
+                                        res.onSuccess { (info, _) ->
+                                            existingUrls += info.url.trim().lowercase()
+                                            added++
+                                        }.onFailure { err ->
+                                            if (err is kotlinx.coroutines.CancellationException) throw err
+                                            failed++
+                                            val shortHost = rawUrl.substringAfter("://").substringBefore('/').ifBlank { rawUrl }
+                                            failures += "$shortHost: ${err.message ?: err::class.simpleName}"
+                                        }
                                     }
                                 }
                                 bulkImporting = false
                                 onAction(com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init)
+                                val summary = ctx.getString(R.string.bulk_import_result, added, skipped, failed)
                                 com.lagradost.cloudstream3.CommonActivity.showToast(
-                                    "Bulk import: $added added, $failed failed",
+                                    summary,
                                     android.widget.Toast.LENGTH_LONG,
                                 )
-                                if (added > 0 && failed == 0) {
+                                if (failures.isEmpty() && (added > 0 || skipped > 0)) {
                                     onAction(SetRepositoryDialog(null))
                                 } else {
-                                    bulkStatus = "Imported $added, failed $failed."
+                                    bulkStatus = summary
+                                    bulkErrors = failures.take(4)
                                 }
                             }
                         },
@@ -1493,12 +1520,12 @@ object ExtensionsScreen : Screen {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         com.lagradost.cloudstream4.compose.WhiteFilterChip(
                             selected = !bulkMode,
-                            label = "Single URL",
+                            label = stringResource(R.string.bulk_import_tab_single),
                             onClick = { if (!bulkImporting) bulkMode = false },
                         )
                         com.lagradost.cloudstream4.compose.WhiteFilterChip(
                             selected = bulkMode,
-                            label = "Bulk Import",
+                            label = stringResource(R.string.bulk_import_tab_bulk),
                             onClick = { if (!bulkImporting) bulkMode = true },
                         )
                     }
@@ -1506,17 +1533,18 @@ object ExtensionsScreen : Screen {
                     if (bulkMode) {
                         BlackTextField(
                             value = bulkUrls,
-                            placeHolder = "Paste repo.json or cloudstreamrepo:// URLs (one per line)",
+                            placeHolder = stringResource(R.string.bulk_import_hint),
                             singleLine = false,
-                            modifier = Modifier.fillMaxWidth().height(120.dp),
+                            modifier = Modifier.fillMaxWidth().height(128.dp),
                         ) { newValue ->
                             bulkUrls = newValue
                             bulkStatus = null
+                            bulkErrors = emptyList()
                         }
                         if (bulkImporting) {
                             LinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth(),
-                                color = MaterialTheme.colorScheme.onBackground,
+                                color = MaterialTheme.colorScheme.primary,
                                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
                             )
                         }
@@ -1524,8 +1552,20 @@ object ExtensionsScreen : Screen {
                             Text(
                                 text = msg,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = MaterialTheme.colorScheme.onBackground,
                             )
+                        }
+                        if (bulkErrors.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                bulkErrors.forEach { line ->
+                                    Text(
+                                        text = line,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        maxLines = 2,
+                                    )
+                                }
+                            }
                         }
                     } else {
                         BlackTextField(
@@ -1551,13 +1591,13 @@ object ExtensionsScreen : Screen {
                                 )
                             )
                         }
-                        Crossfade(dialog.loading) { loading ->
+                        Crossfade(dialog.loading, label = "AddRepoLoading") { loading ->
                             if (loading) {
                                 Column {
                                     Spacer(modifier = Modifier.height(MaterialTheme.padding.medium))
                                     LinearProgressIndicator(
                                         modifier = Modifier.width(TextFieldDefaults.MinWidth),
-                                        color = MaterialTheme.colorScheme.onBackground,
+                                        color = MaterialTheme.colorScheme.primary,
                                         trackColor = MaterialTheme.colorScheme.surfaceVariant,
                                     )
                                 }
@@ -1569,7 +1609,11 @@ object ExtensionsScreen : Screen {
                 }
             },
             title = {
-                Text(text = if (bulkMode) "Bulk Import Repositories" else stringResource(R.string.add_repository))
+                Text(
+                    text = stringResource(
+                        if (bulkMode) R.string.bulk_import_title else R.string.add_repository
+                    )
+                )
             })
     }
 

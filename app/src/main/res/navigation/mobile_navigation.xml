@@ -424,7 +424,7 @@
     <fragment
         android:id="@+id/navigation_for_you"
         android:name="com.lagradost.cloudstream3.ui.foryou.ForYouFragment"
-        android:label="For You" />
+        android:label="@string/for_you_title" />
 
     <fragment
         android:id="@+id/navigation_subtitles"

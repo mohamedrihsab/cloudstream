@@ -19,11 +19,14 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SearchView
 import androidx.core.view.isVisible
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.doOnLayout
+import kotlinx.coroutines.launch
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
@@ -250,6 +253,36 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             searchAutofitResults.setRecycledViewPool(SearchAdapter.sharedPool)
             searchAutofitResults.adapter = adapter
             searchLoadingBar.alpha = 0f
+
+            val ctx = searchRoot.context
+            fun renderPrivateState(active: Boolean) {
+                searchPrivateBanner.isVisible = active
+                val tintColor = if (active) {
+                    ctx.let { c -> com.lagradost.cloudstream3.utils.UIHelper.run { c.colorFromAttribute(R.attr.colorPrimary) } }
+                } else {
+                    ctx.let { c -> com.lagradost.cloudstream3.utils.UIHelper.run { c.colorFromAttribute(R.attr.grayTextColor) } }
+                }
+                searchPrivateToggle.imageTintList = android.content.res.ColorStateList.valueOf(tintColor)
+            }
+            renderPrivateState(
+                com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(ctx)
+            )
+            searchPrivateToggle.setOnClickListener {
+                val next = !com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(ctx)
+                com.lagradost.cloudstream3.recommendations.AndroidTasteStore.setIncognitoSearch(ctx, next)
+                renderPrivateState(next)
+                showToast(
+                    if (next) R.string.pref_private_search_enabled_toast
+                    else R.string.pref_private_search_disabled_toast
+                )
+            }
+            viewLifecycleOwner.lifecycleScope.launch {
+                viewLifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                    com.lagradost.cloudstream3.recommendations.AndroidTasteStore.incognitoSearchFlow.collect { active ->
+                        renderPrivateState(active)
+                    }
+                }
+            }
         }
 
         binding.voiceSearch.setOnClickListener { searchView ->

@@ -28,6 +28,8 @@ import androidx.compose.ui.res.integerArrayResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream3.CommonActivity.activity
@@ -98,7 +100,7 @@ object SettingsUIScreen : SearchableSettings {
                 title = stringResource(R.string.pref_category_looks),
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.CustomPreference(
-                        title = "Quick Theme & Accent",
+                        title = stringResource(R.string.quick_theme_title),
                         content = {
                             QuickThemePreviewStrip(
                                 currentThemeKey = settings.ui.theme.get(),
@@ -339,93 +341,194 @@ object SettingsUIScreen : SearchableSettings {
         onSelectTheme: (String) -> Unit,
         onSelectPrimary: (String) -> Unit,
     ) {
-        val quickThemes = listOf(
-            Triple("Black", "Dark", Color(0xFF16161A)),
-            Triple("AmoledLight", "AMOLED", Color(0xFF000000)),
-            Triple("Light", "Light", Color(0xFFF3F4F8)),
-            Triple("System", "System", Color(0xFF232530)),
+        val themeValues = stringArrayResource(R.array.themes_names_values)
+        val themeLabels = stringArrayResource(R.array.themes_names)
+        val themeOptions = themeValues.zip(themeLabels).filter { (key, _) ->
+            when (key) {
+                "Monet" -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                "System" -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                else -> true
+            }
+        }
+
+        val accentValues = stringArrayResource(R.array.themes_overlay_names_values)
+        val accentLabels = stringArrayResource(R.array.themes_overlay_names)
+        val curatedAccentKeys = listOf(
+            "Normal", "Blue", "CoolBlue", "Green", "GreenApple",
+            "Purple", "Lavender", "Red", "Party", "Orange", "DandelionYellow", "Monet",
         )
-        val quickAccents = listOf(
-            "Normal" to Color(0xFF3D5AFE),
-            "Blue" to Color(0xFF2196F3),
-            "Green" to Color(0xFF10B981),
-            "Purple" to Color(0xFF8B5CF6),
-            "Red" to Color(0xFFEF4444),
-            "Yellow" to Color(0xFFF59E0B),
-        )
+        val accentLookup = accentValues.zip(accentLabels).toMap()
+        val accentOptions = curatedAccentKeys.mapNotNull { key ->
+            if (key == "Monet" && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@mapNotNull null
+            accentLookup[key]?.let { label -> key to label }
+        }
+        val activePrimary = perfToColor(currentPrimaryKey)
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Quick Theme & Accent",
+                text = stringResource(R.string.quick_theme_title),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+
+            androidx.compose.foundation.lazy.LazyRow(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                quickThemes.forEach { (key, label, previewBg) ->
+                items(themeOptions.size, key = { themeOptions[it].first }) { index ->
+                    val (key, label) = themeOptions[index]
                     val selected = currentThemeKey.equals(key, ignoreCase = true)
+                    val previewScheme = modeToTheme(perfToMode(key), activePrimary)
+                    val a11yLabel = if (selected) {
+                        stringResource(R.string.quick_theme_selected, label)
+                    } else {
+                        label
+                    }
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        color = previewScheme.surfaceContainer,
                         border = BorderStroke(
-                            width = if (selected) 2.dp else 1.dp,
+                            width = if (selected) 2.5.dp else 1.dp,
                             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                         ),
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelectTheme(key) },
+                            .size(width = 88.dp, height = 84.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(
+                                role = androidx.compose.ui.semantics.Role.RadioButton,
+                                onClickLabel = label,
+                                onClick = { onSelectTheme(key) },
+                            )
+                            .semantics {
+                                contentDescription = a11yLabel
+                            },
                     ) {
                         Column(
                             modifier = Modifier.padding(8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(22.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(previewBg)
-                                    .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp)),
-                            )
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(previewScheme.background)
+                                    .border(1.dp, previewScheme.surfaceVariant, RoundedCornerShape(8.dp))
+                                    .padding(6.dp),
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.65f)
+                                            .height(5.dp)
+                                            .clip(CircleShape)
+                                            .background(previewScheme.onBackground.copy(alpha = 0.85f)),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.45f)
+                                            .height(6.dp)
+                                            .clip(CircleShape)
+                                            .background(previewScheme.primary),
+                                    )
+                                }
+                                if (selected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .align(Alignment.TopEnd)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        androidx.compose.material3.Icon(
+                                            painter = painterResource(R.drawable.ic_baseline_check_24),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                color = previewScheme.onBackground,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+
+            Text(
+                text = stringResource(R.string.quick_theme_accent_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+
+            androidx.compose.foundation.lazy.LazyRow(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                quickAccents.forEach { (key, color) ->
+                items(accentOptions.size, key = { accentOptions[it].first }) { index ->
+                    val (key, label) = accentOptions[index]
+                    val swatchColor = perfToColor(key).color
                     val selected = currentPrimaryKey.equals(key, ignoreCase = true)
+                    val a11yLabel = if (selected) {
+                        stringResource(R.string.quick_theme_selected, label)
+                    } else {
+                        label
+                    }
+                    // 48dp minimum touch target wrapping each visual swatch circle.
                     Box(
                         modifier = Modifier
-                            .size(if (selected) 32.dp else 26.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(color)
-                            .border(
-                                width = if (selected) 2.5.dp else 1.dp,
-                                color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
-                                shape = CircleShape,
+                            .clickable(
+                                role = androidx.compose.ui.semantics.Role.RadioButton,
+                                onClickLabel = label,
+                                onClick = { onSelectPrimary(key) },
                             )
-                            .clickable { onSelectPrimary(key) },
-                    )
+                            .semantics {
+                                contentDescription = a11yLabel
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (selected) 34.dp else 28.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor)
+                                .border(
+                                    width = if (selected) 2.5.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = CircleShape,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) {
+                                val luminance = 0.2126f * swatchColor.red + 0.7152f * swatchColor.green + 0.0722f * swatchColor.blue
+                                androidx.compose.material3.Icon(
+                                    painter = painterResource(R.drawable.ic_baseline_check_24),
+                                    contentDescription = null,
+                                    tint = if (luminance > 0.55f) Color(0xFF101218) else Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

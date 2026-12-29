@@ -1,12 +1,15 @@
 package com.lagradost.cloudstream3.recommendations
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -101,15 +104,19 @@ class AndroidTasteStore(private val file: File) {
     private fun mutate(transform: (TasteProfileSnapshot) -> TasteProfileSnapshot) {
         synchronized(lock) {
             val next = transform(_snapshot.value)
-            _snapshot.value = next
-            runCatching {
-                file.parentFile?.mkdirs()
-                val tmp = File(file.parentFile, "${file.name}.tmp")
-                tmp.writeText(json.encodeToString(next))
-                if (!tmp.renameTo(file)) {
-                    file.writeText(json.encodeToString(next))
-                    tmp.delete()
-                }
+            _snapshot.update { next }
+            persistLocked(next)
+        }
+    }
+
+    private fun persistLocked(next: TasteProfileSnapshot) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(json.encodeToString(next))
+            if (!tmp.renameTo(file)) {
+                file.writeText(json.encodeToString(next))
+                tmp.delete()
             }
         }
     }
@@ -122,29 +129,36 @@ class AndroidTasteStore(private val file: File) {
         paused: Boolean,
     ) {
         if (paused) return
+        // Never learn or cache NSFW metadata into the on-device For You profile.
+        if (response.type == TvType.NSFW || AndroidRecommendationEngine.isNsfwText(response.name, response.tags.orEmpty())) {
+            return
+        }
         val now = System.currentTimeMillis()
         val genres = response.tags.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(12)
         val actors = response.actors.orEmpty().map { it.actor.name.trim() }.filter { it.isNotEmpty() }.distinct().take(12)
         val lang = language.trim().lowercase().ifBlank { "en" }
         val decade = response.year?.takeIf { it in 1920..2100 }?.let { (it / 10) * 10 }
 
-        val related = response.recommendations.orEmpty().take(24).map { rec ->
-            CachedRecommendationCandidate(
-                id = candidateId(rec),
-                title = rec.name,
-                url = rec.url,
-                apiName = rec.apiName,
-                type = rec.type?.name ?: "Movie",
-                posterUrl = rec.posterUrl,
-                year = null,
-                score = rec.score?.toDouble(10),
-                language = lang,
-                genres = genres.take(4),
-                actors = actors.take(3),
-                sourceTitle = response.name,
-                updatedAtMs = now,
-            )
-        }
+        val related = response.recommendations.orEmpty()
+            .filter { it.type != TvType.NSFW && !AndroidRecommendationEngine.isNsfwText(it.name, emptyList()) }
+            .take(24)
+            .map { rec ->
+                CachedRecommendationCandidate(
+                    id = candidateId(rec),
+                    title = rec.name,
+                    url = rec.url,
+                    apiName = rec.apiName,
+                    type = rec.type?.name ?: "Movie",
+                    posterUrl = rec.posterUrl,
+                    year = null,
+                    score = rec.score?.toDouble(10),
+                    language = lang,
+                    genres = genres.take(4),
+                    actors = actors.take(3),
+                    sourceTitle = response.name,
+                    updatedAtMs = now,
+                )
+            }
 
         mutate { current ->
             val nextGenres = current.genreWeights.toMutableMap()
@@ -207,8 +221,9 @@ class AndroidTasteStore(private val file: File) {
         positionSeconds: Long,
         durationSeconds: Long,
         paused: Boolean,
+        isNsfw: Boolean = false,
     ) {
-        if (paused) return
+        if (paused || isNsfw) return
         val now = System.currentTimeMillis()
         val lang = language.trim().lowercase().ifBlank { "en" }
         val ratio = if (durationSeconds > 0L) {
@@ -238,7 +253,15 @@ class AndroidTasteStore(private val file: File) {
 
     fun dismissCandidate(itemId: String) {
         mutate { current ->
-            current.copy(dismissedIds = current.dismissedIds + itemId)
+            val updated = (current.dismissedIds + itemId).toList().takeLast(MAX_DISMISSED_IDS).toSet()
+            current.copy(dismissedIds = updated, updatedAtMs = System.currentTimeMillis())
+        }
+    }
+
+    fun restoreCandidate(itemId: String) {
+        mutate { current ->
+            if (itemId !in current.dismissedIds) current
+            else current.copy(dismissedIds = current.dismissedIds - itemId, updatedAtMs = System.currentTimeMillis())
         }
     }
 
@@ -247,7 +270,7 @@ class AndroidTasteStore(private val file: File) {
         if (key.isEmpty()) return
         mutate { current ->
             val next = if (key in current.mutedGenres) current.mutedGenres - key else current.mutedGenres + key
-            current.copy(mutedGenres = next)
+            current.copy(mutedGenres = next, updatedAtMs = System.currentTimeMillis())
         }
     }
 
@@ -256,7 +279,16 @@ class AndroidTasteStore(private val file: File) {
         if (key.isEmpty()) return
         mutate { current ->
             val next = if (key in current.mutedActors) current.mutedActors - key else current.mutedActors + key
-            current.copy(mutedActors = next)
+            current.copy(mutedActors = next, updatedAtMs = System.currentTimeMillis())
+        }
+    }
+
+    fun toggleMutedLanguage(language: String) {
+        val key = language.trim().lowercase()
+        if (key.isEmpty()) return
+        mutate { current ->
+            val next = if (key in current.mutedLanguages) current.mutedLanguages - key else current.mutedLanguages + key
+            current.copy(mutedLanguages = next, updatedAtMs = System.currentTimeMillis())
         }
     }
 
@@ -274,36 +306,60 @@ class AndroidTasteStore(private val file: File) {
         for (item in existing) {
             if (item.id !in byId) byId[item.id] = item
         }
-        return byId.values.take(300)
+        return byId.values.take(MAX_CACHED_RELATED)
     }
 
     companion object {
         private const val HALF_LIFE_DAYS = 30.0
+        const val MAX_CACHED_RELATED = 300
+        const val MAX_DISMISSED_IDS = 500
         private val LN_2 = ln(2.0)
         private val instanceRef = AtomicReference<AndroidTasteStore?>(null)
 
+        private val _learningPausedFlow = MutableStateFlow(false)
+        val learningPausedFlow: StateFlow<Boolean> = _learningPausedFlow.asStateFlow()
+
+        private val _incognitoSearchFlow = MutableStateFlow(false)
+        val incognitoSearchFlow: StateFlow<Boolean> = _incognitoSearchFlow.asStateFlow()
+
+        @Volatile
+        private var prefsInitialized = false
+
+        private fun ensurePrefsSynced(context: Context): SharedPreferences {
+            val prefs = PreferenceManager.getDefaultSharedPreferences(context.applicationContext)
+            if (!prefsInitialized) {
+                prefsInitialized = true
+                _learningPausedFlow.update { prefs.getBoolean(PREF_FOR_YOU_PAUSE_LEARNING, false) }
+                _incognitoSearchFlow.update { prefs.getBoolean(PREF_INCOGNITO_SEARCH, false) }
+            }
+            return prefs
+        }
+
         fun getInstance(context: Context): AndroidTasteStore {
+            ensurePrefsSynced(context)
             instanceRef.get()?.let { return it }
             val store = AndroidTasteStore(File(context.applicationContext.filesDir, "taste_profile.json"))
             return if (instanceRef.compareAndSet(null, store)) store else instanceRef.get()!!
         }
 
         fun isLearningPaused(context: Context): Boolean =
-            PreferenceManager.getDefaultSharedPreferences(context).getBoolean(PREF_FOR_YOU_PAUSE_LEARNING, false)
+            ensurePrefsSynced(context).getBoolean(PREF_FOR_YOU_PAUSE_LEARNING, false)
 
         fun setLearningPaused(context: Context, paused: Boolean) {
-            PreferenceManager.getDefaultSharedPreferences(context).edit()
+            ensurePrefsSynced(context).edit()
                 .putBoolean(PREF_FOR_YOU_PAUSE_LEARNING, paused)
                 .apply()
+            _learningPausedFlow.update { paused }
         }
 
         fun isIncognitoSearch(context: Context): Boolean =
-            PreferenceManager.getDefaultSharedPreferences(context).getBoolean(PREF_INCOGNITO_SEARCH, false)
+            ensurePrefsSynced(context).getBoolean(PREF_INCOGNITO_SEARCH, false)
 
         fun setIncognitoSearch(context: Context, incognito: Boolean) {
-            PreferenceManager.getDefaultSharedPreferences(context).edit()
+            ensurePrefsSynced(context).edit()
                 .putBoolean(PREF_INCOGNITO_SEARCH, incognito)
                 .apply()
+            _incognitoSearchFlow.update { incognito }
         }
 
         fun candidateId(item: SearchResponse): String = "${item.apiName}::${item.url}"
