@@ -640,11 +640,6 @@ class HomeParentItemAdapterPreview(
             }
 
             (binding as? FragmentHomeHeadBinding)?.apply {
-                homeForYouButton.setOnClickListener {
-                    com.lagradost.cloudstream3.utils.UIHelper.run {
-                        activity?.navigate(R.id.global_to_navigation_for_you)
-                    }
-                }
                 homeSearch.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
                     override fun onQueryTextSubmit(query: String): Boolean {
                         viewModel.queryTextSubmit(query)

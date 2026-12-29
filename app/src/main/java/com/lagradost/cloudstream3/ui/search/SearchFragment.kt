@@ -255,8 +255,40 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
             searchLoadingBar.alpha = 0f
 
             val ctx = searchRoot.context
-            fun renderPrivateState(active: Boolean) {
-                searchPrivateBanner.isVisible = active
+            fun renderPrivateState(active: Boolean, animate: Boolean = true) {
+                val reducedMotion = runCatching {
+                    android.provider.Settings.Global.getFloat(
+                        ctx.contentResolver,
+                        android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                        1f,
+                    ) == 0f
+                }.getOrDefault(false)
+                searchPrivateBanner.animate().cancel()
+                if (!animate || reducedMotion) {
+                    searchPrivateBanner.alpha = if (active) 1f else 0f
+                    searchPrivateBanner.translationY = 0f
+                    searchPrivateBanner.isVisible = active
+                } else if (active) {
+                    if (!searchPrivateBanner.isVisible) {
+                        searchPrivateBanner.alpha = 0f
+                        searchPrivateBanner.translationY = -12f
+                        searchPrivateBanner.isVisible = true
+                    }
+                    searchPrivateBanner.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(220L)
+                        .setInterpolator(android.view.animation.DecelerateInterpolator())
+                        .start()
+                } else if (searchPrivateBanner.isVisible) {
+                    searchPrivateBanner.animate()
+                        .alpha(0f)
+                        .translationY(-10f)
+                        .setDuration(160L)
+                        .setInterpolator(android.view.animation.AccelerateInterpolator())
+                        .withEndAction { searchPrivateBanner.isVisible = false }
+                        .start()
+                }
                 val tintColor = if (active) {
                     ctx.let { c -> com.lagradost.cloudstream3.utils.UIHelper.run { c.colorFromAttribute(R.attr.colorPrimary) } }
                 } else {
@@ -265,7 +297,8 @@ class SearchFragment : BaseFragment<FragmentSearchBinding>(
                 searchPrivateToggle.imageTintList = android.content.res.ColorStateList.valueOf(tintColor)
             }
             renderPrivateState(
-                com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(ctx)
+                com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(ctx),
+                animate = false,
             )
             searchPrivateToggle.setOnClickListener {
                 val next = !com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(ctx)

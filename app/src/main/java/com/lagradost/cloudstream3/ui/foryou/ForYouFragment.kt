@@ -109,11 +109,25 @@ import com.lagradost.cloudstream3.recommendations.RecommendationReason
 import com.lagradost.cloudstream3.recommendations.RecommendationSection
 import com.lagradost.cloudstream3.recommendations.RecommendationSectionKind
 import com.lagradost.cloudstream3.ui.WatchType
+import com.lagradost.cloudstream3.ui.theme.LiquidGlassCard
+import com.lagradost.cloudstream3.ui.theme.LiquidGlassIconButton
+import com.lagradost.cloudstream3.ui.theme.liquidPressScale
+import com.lagradost.cloudstream3.ui.theme.liquidSpecularRim
+import com.lagradost.cloudstream3.ui.theme.rememberLiquidGlassPalette
+import com.lagradost.cloudstream3.ui.theme.rememberReducedMotion
 import com.lagradost.cloudstream3.utils.AppContextUtils.loadSearchResult
 import com.lagradost.cloudstream3.utils.BaseComposeFragment
 import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream3.utils.icuStringResource
 import com.lagradost.cloudstream4.compose.Screen
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
 
@@ -123,6 +137,17 @@ object ForYouScreen : Screen {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun Content() {
+        RenderContent(embeddedInHome = false)
+    }
+
+    @Composable
+    fun EmbeddedContent() {
+        RenderContent(embeddedInHome = true)
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun RenderContent(embeddedInHome: Boolean) {
         val context = LocalContext.current
         val appContext = context.applicationContext
         val tasteStore = remember(appContext) { AndroidTasteStore.getInstance(appContext) }
@@ -243,9 +268,17 @@ object ForYouScreen : Screen {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(
+                        if (embeddedInHome) {
+                            Modifier.statusBarsPadding().padding(top = 62.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
                     .padding(innerPadding),
             ) {
                 ForYouTopBar(
+                    embeddedInHome = embeddedInHome,
                     learningPaused = learningPaused,
                     showTasteStudio = readyData?.showTasteStudio == true,
                     onBack = { (activity as? androidx.activity.ComponentActivity)?.onBackPressedDispatcher?.onBackPressed() },
@@ -389,6 +422,7 @@ object ForYouScreen : Screen {
 
 @Composable
 private fun ForYouTopBar(
+    embeddedInHome: Boolean,
     learningPaused: Boolean,
     showTasteStudio: Boolean,
     onBack: () -> Unit,
@@ -404,17 +438,15 @@ private fun ForYouTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_baseline_arrow_back_24),
+        if (!embeddedInHome) {
+            LiquidGlassIconButton(
+                icon = painterResource(R.drawable.ic_baseline_arrow_back_24),
                 contentDescription = stringResource(R.string.for_you_back),
-                tint = MaterialTheme.colorScheme.onBackground,
+                onClick = onBack,
                 modifier = Modifier.graphicsLayer { scaleX = if (isRtl) -1f else 1f },
             )
         }
@@ -440,42 +472,29 @@ private fun ForYouTopBar(
             )
         }
 
-        IconButton(
+        LiquidGlassIconButton(
+            icon = painterResource(
+                if (learningPaused) R.drawable.ic_baseline_visibility_off_24 else R.drawable.encrypted_24px
+            ),
+            contentDescription = learningDesc,
             onClick = onToggleLearning,
-            modifier = Modifier
-                .size(48.dp)
-                .semantics { stateDescription = learningDesc },
-        ) {
-            Icon(
-                painter = painterResource(
-                    if (learningPaused) R.drawable.ic_baseline_visibility_off_24 else R.drawable.encrypted_24px
-                ),
-                contentDescription = learningDesc,
-                tint = if (learningPaused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-            )
-        }
+            active = !learningPaused,
+            tint = if (learningPaused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { stateDescription = learningDesc },
+        )
 
-        IconButton(
+        LiquidGlassIconButton(
+            icon = painterResource(R.drawable.ic_baseline_tune_24),
+            contentDescription = stringResource(R.string.for_you_taste_studio),
             onClick = onToggleStudio,
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_baseline_tune_24),
-                contentDescription = stringResource(R.string.for_you_taste_studio),
-                tint = if (showTasteStudio) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
-            )
-        }
+            active = showTasteStudio,
+        )
 
-        IconButton(
+        LiquidGlassIconButton(
+            icon = painterResource(R.drawable.ic_refresh),
+            contentDescription = stringResource(R.string.for_you_refresh),
             onClick = onRefresh,
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_refresh),
-                contentDescription = stringResource(R.string.for_you_refresh),
-                tint = MaterialTheme.colorScheme.onBackground,
-            )
-        }
+        )
     }
 }
 
@@ -488,6 +507,8 @@ private fun SafeCategoryStrip(
     val visibleCategories = remember(categoryCounts) {
         ForYouCategory.entries.filter { it == ForYouCategory.All || (categoryCounts[it] ?: 0) > 0 }
     }
+    val glassPalette = rememberLiquidGlassPalette()
+    val reducedMotion = rememberReducedMotion()
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -501,29 +522,67 @@ private fun SafeCategoryStrip(
             } else {
                 stringResource(category.labelRes)
             }
-            FilterChip(
-                selected = isSelected,
-                onClick = { onSelect(category) },
-                label = {
+            val interactionSource = remember { MutableInteractionSource() }
+            val containerTop by animateColorAsState(
+                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else glassPalette.fillTop,
+                animationSpec = if (reducedMotion) tween(0) else tween(220, easing = FastOutSlowInEasing),
+                label = "CategoryChipTop",
+            )
+            val containerBottom by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.86f)
+                } else {
+                    glassPalette.fillBottom
+                },
+                animationSpec = if (reducedMotion) tween(0) else tween(220, easing = FastOutSlowInEasing),
+                label = "CategoryChipBottom",
+            )
+            val labelColor by animateColorAsState(
+                targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else glassPalette.content,
+                animationSpec = if (reducedMotion) tween(0) else tween(200),
+                label = "CategoryChipLabel",
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .liquidPressScale(interactionSource, pressedScale = 0.94f)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Tab,
+                        onClick = { onSelect(category) },
+                    )
+                    .semantics {
+                        this.selected = isSelected
+                        this.role = Role.Tab
+                    },
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            brush = Brush.verticalGradient(listOf(containerTop, containerBottom)),
+                            shape = CircleShape,
+                        )
+                        .liquidSpecularRim(
+                            shape = CircleShape,
+                            topLeftColor = if (isSelected) Color.White.copy(alpha = 0.45f) else glassPalette.borderTopLeft,
+                            bottomRightColor = glassPalette.borderBottomRight,
+                        )
+                        .padding(horizontal = 16.dp),
+                ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = labelColor,
                         maxLines = 1,
                     )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    labelColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isSelected,
-                    borderColor = MaterialTheme.colorScheme.surfaceVariant,
-                    selectedBorderColor = Color.Transparent,
-                ),
-            )
+                }
+            }
         }
     }
 }
@@ -536,6 +595,7 @@ private fun ForYouFeedList(
     onDismiss: (RecommendationCandidate) -> Unit,
     onShowActions: (RecommendationCandidate) -> Unit,
 ) {
+    val reducedMotion = rememberReducedMotion()
     LazyColumn(
         modifier = Modifier.fillMaxSize().navigationBarsPadding(),
         contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
@@ -543,20 +603,54 @@ private fun ForYouFeedList(
     ) {
         if (heroCandidate != null) {
             item(key = "hero_spotlight", contentType = "hero") {
-                HeroSpotlightCard(
-                    candidate = heroCandidate,
-                    onOpen = { onOpen(heroCandidate) },
-                    onNotInterested = { onDismiss(heroCandidate) },
-                    onMoreActions = { onShowActions(heroCandidate) },
-                )
+                val enter = remember(heroCandidate.itemId, reducedMotion) {
+                    Animatable(if (reducedMotion) 1f else 0f)
+                }
+                LaunchedEffect(heroCandidate.itemId, reducedMotion) {
+                    if (!reducedMotion) {
+                        enter.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+                    }
+                }
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        val p = enter.value
+                        alpha = p
+                        translationY = (1f - p) * 20.dp.toPx()
+                        scaleX = 0.97f + 0.03f * p
+                        scaleY = 0.97f + 0.03f * p
+                    }
+                ) {
+                    HeroSpotlightCard(
+                        candidate = heroCandidate,
+                        onOpen = { onOpen(heroCandidate) },
+                        onNotInterested = { onDismiss(heroCandidate) },
+                        onMoreActions = { onShowActions(heroCandidate) },
+                    )
+                }
             }
         }
         items(sections, key = { it.key }, contentType = { "section_row" }) { section ->
-            RecommendationSectionRow(
-                section = section,
-                onOpen = onOpen,
-                onShowActions = onShowActions,
-            )
+            val enter = remember(section.key, reducedMotion) {
+                Animatable(if (reducedMotion) 1f else 0f)
+            }
+            LaunchedEffect(section.key, reducedMotion) {
+                if (!reducedMotion) {
+                    enter.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+                }
+            }
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    val p = enter.value
+                    alpha = p
+                    translationY = (1f - p) * 16.dp.toPx()
+                }
+            ) {
+                RecommendationSectionRow(
+                    section = section,
+                    onOpen = onOpen,
+                    onShowActions = onShowActions,
+                )
+            }
         }
     }
 }
@@ -575,16 +669,29 @@ private fun HeroSpotlightCard(
     ) {
         val ratio = if (maxWidth >= 600.dp) 2.2f else 1.45f
         val scrimColor = MaterialTheme.colorScheme.background
+        val glassPalette = rememberLiquidGlassPalette(prominent = true)
+        val interactionSource = remember { MutableInteractionSource() }
+        val heroShape = RoundedCornerShape(24.dp)
 
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = heroShape,
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(ratio)
-                .clip(RoundedCornerShape(18.dp))
-                .clickable(role = Role.Button, onClick = onOpen),
+                .liquidPressScale(interactionSource, pressedScale = 0.975f)
+                .clip(heroShape)
+                .liquidSpecularRim(
+                    shape = heroShape,
+                    topLeftColor = glassPalette.borderTopLeft,
+                    bottomRightColor = glassPalette.borderBottomRight,
+                )
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onOpen,
+                ),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (!candidate.posterUrl.isNullOrBlank()) {
@@ -609,21 +716,15 @@ private fun HeroSpotlightCard(
                         )
                 )
 
-                IconButton(
+                LiquidGlassIconButton(
+                    icon = painterResource(R.drawable.ic_baseline_more_vert_24),
+                    contentDescription = stringResource(R.string.for_you_card_actions),
                     onClick = onMoreActions,
+                    tint = Color.White,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(scrimColor.copy(alpha = 0.45f)),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_baseline_more_vert_24),
-                        contentDescription = stringResource(R.string.for_you_card_actions),
-                        tint = Color.White,
-                    )
-                }
+                        .padding(10.dp),
+                )
 
                 Column(
                     modifier = Modifier
@@ -756,11 +857,16 @@ private fun RecommendationSectionRow(
         ) {
             items(section.items, key = { "${section.key}_${it.itemId}" }, contentType = { "poster_card" }) { item ->
                 val moreDesc = stringResource(R.string.for_you_card_actions)
+                val interactionSource = remember { MutableInteractionSource() }
+                val cardShape = RoundedCornerShape(16.dp)
                 Column(
                     modifier = Modifier
                         .width(136.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .liquidPressScale(interactionSource, pressedScale = 0.95f)
+                        .clip(cardShape)
                         .combinedClickable(
+                            interactionSource = interactionSource,
+                            indication = null,
                             onClick = { onOpen(item) },
                             onLongClick = { onShowActions(item) },
                             onLongClickLabel = moreDesc,
@@ -771,8 +877,13 @@ private fun RecommendationSectionRow(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(2f / 3f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                            .clip(cardShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .liquidSpecularRim(
+                                shape = cardShape,
+                                topLeftColor = Color.White.copy(alpha = 0.24f),
+                                bottomRightColor = Color.White.copy(alpha = 0.05f),
+                            ),
                     ) {
                         if (!item.posterUrl.isNullOrBlank()) {
                             AsyncImage(
@@ -804,16 +915,23 @@ private fun RecommendationSectionRow(
                         )
 
                         Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                                .liquidSpecularRim(
+                                    shape = CircleShape,
+                                    topLeftColor = Color.White.copy(alpha = 0.35f),
+                                    bottomRightColor = Color.Transparent,
+                                ),
                         ) {
                             Text(
                                 text = "${item.matchPercent}%",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             )
                         }
                     }
@@ -859,10 +977,10 @@ private fun TasteStudioPanel(
     onToggleMuteLanguage: (String) -> Unit,
     onReset: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
+    LiquidGlassCard(
+        shape = RoundedCornerShape(22.dp),
+        prominent = true,
+        elevation = 8.dp,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),

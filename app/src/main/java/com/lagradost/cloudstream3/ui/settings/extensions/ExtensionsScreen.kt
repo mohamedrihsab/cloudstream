@@ -106,6 +106,7 @@ import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.ui.settings.SettingsFragmentScreen
 import com.lagradost.cloudstream3.ui.settings.SettingsProvidersScreen.toStringRes
 import com.lagradost.cloudstream3.ui.settings.extensions.RepoAdapter.Companion.SHAREABLE_REPO_SEPARATOR
+import com.lagradost.cloudstream3.ui.theme.liquidGlassSurface
 import com.lagradost.cloudstream3.utils.SubtitleHelper.fromTagToLanguageName
 import com.lagradost.cloudstream3.utils.SubtitleHelper.getNameNextToFlagEmoji
 import com.lagradost.cloudstream3.utils.UIHelper.navigate
@@ -1862,6 +1863,11 @@ object ExtensionsScreen : Screen {
 
         BasePreferenceWidget(
             modifier = modifier
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = 4.dp,
+                )
                 .focusRequester(backgroundFocusRequester)
                 .focusProperties {
                     end = buttonFocusRequester

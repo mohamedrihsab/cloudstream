@@ -46,7 +46,7 @@
                 android:editTextColor="@color/white"
                 android:gravity="center_vertical"
                 android:iconifiedByDefault="true"
-                android:nextFocusRight="@id/home_for_you_button"
+                android:nextFocusRight="@id/home_head_profile_padding"
                 android:padding="0dp"
                 android:textColor="@color/white"
                 android:textColorHint="@color/white"
@@ -56,32 +56,6 @@
                 app:queryHint="@string/search_hint"
                 app:searchIcon="@drawable/search_icon"
                 tools:ignore="RtlSymmetry" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/home_for_you_button"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:contentDescription="@string/for_you_title"
-                android:insetTop="6dp"
-                android:insetBottom="6dp"
-                android:minWidth="48dp"
-                android:minHeight="48dp"
-                android:paddingHorizontal="14dp"
-                android:text="@string/for_you_title"
-                android:textAllCaps="false"
-                android:textColor="@color/white"
-                android:textSize="12sp"
-                app:backgroundTint="#80000000"
-                app:cornerRadius="18dp"
-                app:icon="@drawable/encrypted_24px"
-                app:iconGravity="textStart"
-                app:iconPadding="4dp"
-                app:iconSize="14dp"
-                app:iconTint="@color/white"
-                app:strokeColor="#59FFFFFF"
-                app:strokeWidth="1dp" />
 
             <LinearLayout
                 android:id="@+id/home_head_profile_padding"

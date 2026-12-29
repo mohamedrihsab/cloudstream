@@ -209,7 +209,11 @@
         android:text="@string/home_source"
         android:textColor="?attr/textColor"
         android:visibility="gone"
+        app:cornerRadius="28dp"
+        app:elevation="8dp"
         app:icon="@drawable/ic_baseline_filter_list_24"
+        app:strokeColor="#38FFFFFF"
+        app:strokeWidth="1dp"
         tools:ignore="ContentDescription"
         tools:visibility="visible" />
 
@@ -220,7 +224,11 @@
         android:text="@string/home_random"
         android:textColor="?attr/textColor"
         android:visibility="gone"
+        app:cornerRadius="28dp"
+        app:elevation="8dp"
         app:icon="@drawable/ic_baseline_play_arrow_24"
+        app:strokeColor="#38FFFFFF"
+        app:strokeWidth="1dp"
         tools:ignore="ContentDescription"
         tools:visibility="visible" />
 
@@ -237,4 +245,20 @@
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:visibility="gone" />
+
+    <!-- Integrated For You feed hosted inside Home -->
+    <androidx.compose.ui.platform.ComposeView
+        android:id="@+id/home_for_you_container"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="?attr/primaryBlackBackground"
+        android:visibility="gone" />
+
+    <!-- Floating iOS Liquid Glass Home | For You switcher -->
+    <androidx.compose.ui.platform.ComposeView
+        android:id="@+id/home_mode_switcher"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="10dp" />
 </FrameLayout>

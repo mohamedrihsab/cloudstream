@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +53,9 @@ import com.lagradost.cloudstream4.theme.modeToTheme
 import com.lagradost.cloudstream4.theme.perfToColor
 import com.lagradost.cloudstream4.theme.perfToMode
 import com.mihon.presentation.settings.Preference
+import com.lagradost.cloudstream3.ui.theme.LiquidGlassCard
+import com.lagradost.cloudstream3.ui.theme.liquidPressScale
+import com.lagradost.cloudstream3.ui.theme.rememberReducedMotion
 import com.mihon.presentation.settings.SearchableSettings
 import kotlinx.collections.immutable.mutate
 import kotlinx.collections.immutable.persistentListOf
@@ -107,11 +111,11 @@ object SettingsUIScreen : SearchableSettings {
                                 currentPrimaryKey = settings.ui.primaryColor.get(),
                                 onSelectTheme = { key ->
                                     settings.ui.theme.set(key)
-                                    safe { activity?.recreate() }
+                                    safe { (activity as? MainActivity)?.syncThemeChrome() }
                                 },
                                 onSelectPrimary = { key ->
                                     settings.ui.primaryColor.set(key)
-                                    safe { activity?.recreate() }
+                                    safe { (activity as? MainActivity)?.syncThemeChrome() }
                                 },
                             )
                         },
@@ -133,9 +137,9 @@ object SettingsUIScreen : SearchableSettings {
                             RoundColor(color.color)
                         },
                         onValueChanged = { newValue ->
-                            settings.ui.primaryColor.set(newValue) // We need to set before we recreate
+                            settings.ui.primaryColor.set(newValue)
                             safe {
-                                activity?.recreate()
+                                (activity as? MainActivity)?.syncThemeChrome()
                             }
                             return@ListPreference false
                         }),
@@ -158,9 +162,9 @@ object SettingsUIScreen : SearchableSettings {
                             RoundColor(theme.background)
                         },
                         onValueChanged = { newValue ->
-                            settings.ui.theme.set(newValue) // We need to set before we recreate
+                            settings.ui.theme.set(newValue)
                             safe {
-                                activity?.recreate()
+                                (activity as? MainActivity)?.syncThemeChrome()
                             }
                             return@ListPreference false
                         }),
@@ -363,169 +367,203 @@ object SettingsUIScreen : SearchableSettings {
             accentLookup[key]?.let { label -> key to label }
         }
         val activePrimary = perfToColor(currentPrimaryKey)
+        val reducedMotion = rememberReducedMotion()
 
-        Column(
+        LiquidGlassCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(24.dp),
+            prominent = true,
+            elevation = 8.dp,
         ) {
-            Text(
-                text = stringResource(R.string.quick_theme_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-
-            androidx.compose.foundation.lazy.LazyRow(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(themeOptions.size, key = { themeOptions[it].first }) { index ->
-                    val (key, label) = themeOptions[index]
-                    val selected = currentThemeKey.equals(key, ignoreCase = true)
-                    val previewScheme = modeToTheme(perfToMode(key), activePrimary)
-                    val a11yLabel = if (selected) {
-                        stringResource(R.string.quick_theme_selected, label)
-                    } else {
-                        label
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = previewScheme.surfaceContainer,
-                        border = BorderStroke(
-                            width = if (selected) 2.5.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        ),
-                        modifier = Modifier
-                            .size(width = 88.dp, height = 84.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(
-                                role = androidx.compose.ui.semantics.Role.RadioButton,
-                                onClickLabel = label,
-                                onClick = { onSelectTheme(key) },
-                            )
-                            .semantics {
-                                contentDescription = a11yLabel
-                            },
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(8.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
+                Text(
+                    text = stringResource(R.string.quick_theme_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(themeOptions.size, key = { themeOptions[it].first }) { index ->
+                        val (key, label) = themeOptions[index]
+                        val selected = currentThemeKey.equals(key, ignoreCase = true)
+                        val previewScheme = modeToTheme(perfToMode(key), activePrimary)
+                        val interactionSource = androidx.compose.runtime.remember {
+                            androidx.compose.foundation.interaction.MutableInteractionSource()
+                        }
+                        val a11yLabel = if (selected) {
+                            stringResource(R.string.quick_theme_selected, label)
+                        } else {
+                            label
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = previewScheme.surfaceContainer,
+                            border = BorderStroke(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f),
+                            ),
+                            modifier = Modifier
+                                .size(width = 92.dp, height = 88.dp)
+                                .liquidPressScale(interactionSource, pressedScale = 0.94f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    role = androidx.compose.ui.semantics.Role.RadioButton,
+                                    onClickLabel = label,
+                                    onClick = { onSelectTheme(key) },
+                                )
+                                .semantics {
+                                    contentDescription = a11yLabel
+                                },
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(previewScheme.background)
-                                    .border(1.dp, previewScheme.surfaceVariant, RoundedCornerShape(8.dp))
-                                    .padding(6.dp),
+                            Column(
+                                modifier = Modifier.padding(8.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(0.65f)
-                                            .height(5.dp)
-                                            .clip(CircleShape)
-                                            .background(previewScheme.onBackground.copy(alpha = 0.85f)),
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(0.45f)
-                                            .height(6.dp)
-                                            .clip(CircleShape)
-                                            .background(previewScheme.primary),
-                                    )
-                                }
-                                if (selected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .align(Alignment.TopEnd)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        androidx.compose.material3.Icon(
-                                            painter = painterResource(R.drawable.ic_baseline_check_24),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(11.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(previewScheme.background)
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                        .padding(6.dp),
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.65f)
+                                                .height(5.dp)
+                                                .clip(CircleShape)
+                                                .background(previewScheme.onBackground.copy(alpha = 0.85f)),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.45f)
+                                                .height(6.dp)
+                                                .clip(CircleShape)
+                                                .background(previewScheme.primary),
                                         )
                                     }
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .align(Alignment.TopEnd)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            androidx.compose.material3.Icon(
+                                                painter = painterResource(R.drawable.ic_baseline_check_24),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
+                                    }
                                 }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = previewScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
                             }
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = previewScheme.onBackground,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
                         }
                     }
                 }
-            }
 
-            Text(
-                text = stringResource(R.string.quick_theme_accent_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+                Text(
+                    text = stringResource(R.string.quick_theme_accent_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
 
-            androidx.compose.foundation.lazy.LazyRow(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                items(accentOptions.size, key = { accentOptions[it].first }) { index ->
-                    val (key, label) = accentOptions[index]
-                    val swatchColor = perfToColor(key).color
-                    val selected = currentPrimaryKey.equals(key, ignoreCase = true)
-                    val a11yLabel = if (selected) {
-                        stringResource(R.string.quick_theme_selected, label)
-                    } else {
-                        label
-                    }
-                    // 48dp minimum touch target wrapping each visual swatch circle.
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable(
-                                role = androidx.compose.ui.semantics.Role.RadioButton,
-                                onClickLabel = label,
-                                onClick = { onSelectPrimary(key) },
-                            )
-                            .semantics {
-                                contentDescription = a11yLabel
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(accentOptions.size, key = { accentOptions[it].first }) { index ->
+                        val (key, label) = accentOptions[index]
+                        val swatchColor = perfToColor(key).color
+                        val selected = currentPrimaryKey.equals(key, ignoreCase = true)
+                        val interactionSource = androidx.compose.runtime.remember {
+                            androidx.compose.foundation.interaction.MutableInteractionSource()
+                        }
+                        val swatchSize by androidx.compose.animation.core.animateDpAsState(
+                            targetValue = if (selected) 34.dp else 28.dp,
+                            animationSpec = if (reducedMotion) {
+                                androidx.compose.animation.core.tween(0)
+                            } else {
+                                androidx.compose.animation.core.spring(
+                                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                                )
                             },
-                        contentAlignment = Alignment.Center,
-                    ) {
+                            label = "AccentSwatchSize",
+                        )
+                        val a11yLabel = if (selected) {
+                            stringResource(R.string.quick_theme_selected, label)
+                        } else {
+                            label
+                        }
+                        // 48dp minimum touch target wrapping each visual swatch circle.
                         Box(
                             modifier = Modifier
-                                .size(if (selected) 34.dp else 28.dp)
+                                .size(48.dp)
+                                .liquidPressScale(interactionSource, pressedScale = 0.88f)
                                 .clip(CircleShape)
-                                .background(swatchColor)
-                                .border(
-                                    width = if (selected) 2.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = CircleShape,
-                                ),
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    role = androidx.compose.ui.semantics.Role.RadioButton,
+                                    onClickLabel = label,
+                                    onClick = { onSelectPrimary(key) },
+                                )
+                                .semantics {
+                                    contentDescription = a11yLabel
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (selected) {
-                                val luminance = 0.2126f * swatchColor.red + 0.7152f * swatchColor.green + 0.0722f * swatchColor.blue
-                                androidx.compose.material3.Icon(
-                                    painter = painterResource(R.drawable.ic_baseline_check_24),
-                                    contentDescription = null,
-                                    tint = if (luminance > 0.55f) Color(0xFF101218) else Color.White,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(swatchSize)
+                                    .clip(CircleShape)
+                                    .background(swatchColor)
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.onBackground else Color.White.copy(alpha = 0.25f),
+                                        shape = CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    val luminance = 0.2126f * swatchColor.red + 0.7152f * swatchColor.green + 0.0722f * swatchColor.blue
+                                    androidx.compose.material3.Icon(
+                                        painter = painterResource(R.drawable.ic_baseline_check_24),
+                                        contentDescription = null,
+                                        tint = if (luminance > 0.55f) Color(0xFF101218) else Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         }
                     }
