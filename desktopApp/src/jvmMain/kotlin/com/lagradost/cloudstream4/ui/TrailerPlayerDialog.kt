@@ -55,9 +55,12 @@ import com.lagradost.cloudstream4.compose.WhiteButton
 import com.lagradost.cloudstream4.compose.WhiteFilterChip
 import com.lagradost.cloudstream4.data.DetailPlaybackUtils
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_close
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_open_in_new
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_pause
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_play
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_volume_off
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_volume_up
 import com.lagradost.cloudstream4.player.InbuiltPlayerFactory
 import com.lagradost.cloudstream4.player.pollUiSafeFrame
 import org.jetbrains.compose.resources.painterResource
@@ -82,7 +85,6 @@ fun TrailerPlayerDialog(
     val backend = remember {
         InbuiltPlayerFactory.create(
             initialVolume = 90,
-            initialBrightness = 100,
             initialSpeed = 1.0f,
         )
     }
@@ -109,36 +111,72 @@ fun TrailerPlayerDialog(
 
     AlertDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.widthIn(min = 640.dp, max = 920.dp).fillMaxWidth(0.9f),
-        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.widthIn(min = 640.dp, max = 940.dp).fillMaxWidth(0.9f),
+        containerColor = Color(0xFF0E1117),
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
         onDismissRequest = onDismiss,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Trailer: $title",
+                        text = "Trailer — $title",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = state.backendName,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Color.White.copy(alpha = 0.68f),
                     )
                 }
-                BlackButton(
-                    text = "Open in Browser",
-                    onClick = {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.White.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                    modifier = Modifier.clickable(role = Role.Button) {
                         DesktopPaths.openUrl(activeTrailer.extractorUrl)
                         onNotify("Opening trailer in browser")
                     },
-                )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_open_in_new),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text("Browser", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clickable(role = Role.Button, onClick = onDismiss)
+                        .semantics { contentDescription = "Close trailer" },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_close),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
         },
         text = {
@@ -149,11 +187,20 @@ fun TrailerPlayerDialog(
                 if (trailers.size > 1) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(trailers, key = { idx, t -> "${idx}_${t.extractorUrl}" }) { idx, _ ->
-                            WhiteFilterChip(
-                                selected = selectedIdx == idx,
-                                label = "Trailer ${idx + 1}",
-                                onClick = { selectedIdx = idx },
-                            )
+                            val selected = selectedIdx == idx
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f)),
+                                modifier = Modifier.clickable(role = Role.Button) { selectedIdx = idx },
+                            ) {
+                                Text(
+                                    text = "Trailer ${idx + 1}",
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -163,7 +210,7 @@ fun TrailerPlayerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(Color.Black)
                         .clickable { if (state.nativeAvailable) backend.playPause() },
                     contentAlignment = Alignment.Center,
@@ -180,9 +227,9 @@ fun TrailerPlayerDialog(
 
                     if (!state.nativeAvailable || state.errorMessage != null) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.Black.copy(alpha = 0.82f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xE60B0D12),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                             modifier = Modifier.padding(16.dp),
                         ) {
                             Column(
@@ -205,74 +252,108 @@ fun TrailerPlayerDialog(
                             }
                         }
                     } else if (state.isBuffering && !state.isPlaying) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xCC0B0D12),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = Color.White)
-                            Text("Loading trailer...", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                                Text("Loading trailer...", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
 
-                // Embedded Controls Bar
+                // Embedded Dark Frosted Controls Bar
                 if (state.nativeAvailable) {
                     val dur = state.durationSeconds.coerceAtLeast(1L)
                     val sliderPos = draggingValue ?: state.positionSeconds.coerceIn(0L, dur).toFloat()
-                    Row(
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF161B24),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clickable(role = Role.Button) { backend.playPause() }
-                                .semantics { contentDescription = if (state.isPlaying) "Pause trailer" else "Play trailer" },
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    painter = painterResource(if (state.isPlaying) Res.drawable.ic_pause else Res.drawable.ic_play),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clickable(role = Role.Button) { backend.playPause() }
+                                    .semantics { contentDescription = if (state.isPlaying) "Pause trailer" else "Play trailer" },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(if (state.isPlaying) Res.drawable.ic_pause else Res.drawable.ic_play),
+                                        contentDescription = null,
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
+                            Text(
+                                text = DetailPlaybackUtils.formatDurationHms(sliderPos.toLong()),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = DesktopTokens.TabularNumerals),
+                            )
+                            Slider(
+                                value = sliderPos,
+                                onValueChange = { draggingValue = it },
+                                onValueChangeFinished = {
+                                    draggingValue?.let { backend.seekTo(it.toLong()) }
+                                    draggingValue = null
+                                },
+                                valueRange = 0f..dur.toFloat(),
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.24f),
+                                ),
+                            )
+                            Text(
+                                text = DetailPlaybackUtils.formatDurationHms(state.durationSeconds),
+                                color = Color.White.copy(alpha = 0.78f),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = DesktopTokens.TabularNumerals),
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.12f),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clickable(role = Role.Button) { backend.toggleMute() }
+                                    .semantics { contentDescription = if (state.isMuted || state.volume == 0) "Unmute trailer" else "Mute trailer" },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(if (state.isMuted || state.volume == 0) Res.drawable.ic_volume_off else Res.drawable.ic_volume_up),
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (state.isMuted || state.volume == 0) "0%" else "${state.volume}%",
+                                color = Color.White.copy(alpha = 0.85f),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = DesktopTokens.TabularNumerals),
+                                modifier = Modifier.width(34.dp),
+                            )
                         }
-                        Text(
-                            text = DetailPlaybackUtils.formatDurationHms(sliderPos.toLong()),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = DesktopTokens.TabularNumerals),
-                        )
-                        Slider(
-                            value = sliderPos,
-                            onValueChange = { draggingValue = it },
-                            onValueChangeFinished = {
-                                draggingValue?.let { backend.seekTo(it.toLong()) }
-                                draggingValue = null
-                            },
-                            valueRange = 0f..dur.toFloat(),
-                            modifier = Modifier.weight(1f),
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                            ),
-                        )
-                        Text(
-                            text = DetailPlaybackUtils.formatDurationHms(state.durationSeconds),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = DesktopTokens.TabularNumerals),
-                        )
-                        BlackButton(
-                            text = if (state.isMuted || state.volume == 0) "Muted" else "${state.volume}%",
-                            onClick = { backend.toggleMute() },
-                        )
                     }
                 }
             }
         },
-        confirmButton = {
-            BlackButton(text = "Close", onClick = onDismiss)
-        },
+        confirmButton = {},
     )
 }

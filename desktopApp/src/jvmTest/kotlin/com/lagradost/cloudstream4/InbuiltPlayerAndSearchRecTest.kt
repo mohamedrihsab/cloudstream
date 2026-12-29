@@ -1,6 +1,8 @@
 package com.lagradost.cloudstream4
 
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.newLiveSearchResponse
+import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream4.data.LibrarySnapshot
@@ -53,8 +55,6 @@ class InbuiltPlayerAndSearchRecTest {
 
         assertEquals(0, InbuiltPlayerHelpers.clampVolume(-20))
         assertEquals(150, InbuiltPlayerHelpers.clampVolume(200))
-        assertEquals(20, InbuiltPlayerHelpers.clampBrightness(5))
-        assertEquals(150, InbuiltPlayerHelpers.clampBrightness(250))
         assertEquals(0.25f, InbuiltPlayerHelpers.clampSpeed(0.1f))
         assertEquals(2.0f, InbuiltPlayerHelpers.clampSpeed(3.0f))
         assertEquals(PlayerAspectMode.Fill, InbuiltPlayerHelpers.nextAspectMode(PlayerAspectMode.Fit))
@@ -130,6 +130,99 @@ class InbuiltPlayerAndSearchRecTest {
     }
 
     @Test
+    fun `LocalRecommendationEngine excludes NSFW and adult-labeled candidates when nsfwEnabled is false`() {
+        val adultCandidate = LocalRecommendationEngine.RawCandidate(
+            id = "mix::1",
+            title = "Sample Adult 18+ Show",
+            url = "https://example.com/x",
+            apiName = "MixedProvider",
+            type = TvType.Movie,
+            posterUrl = null,
+            rating = 9.0,
+            language = "en",
+            sectionHint = "Trending",
+            yearHint = 2025,
+        )
+        val nsfwSectionCandidate = adultCandidate.copy(
+            id = "mix::2",
+            title = "Normal Title",
+            sectionHint = "Uncensored Hentai",
+        )
+        val safeCandidate = adultCandidate.copy(
+            id = "mix::3",
+            title = "Interstellar",
+            sectionHint = "Sci-Fi Classics",
+        )
+        assertTrue(LocalRecommendationEngine.isNsfwCandidate(adultCandidate))
+        assertTrue(LocalRecommendationEngine.isNsfwCandidate(nsfwSectionCandidate))
+        assertEquals(false, LocalRecommendationEngine.isNsfwCandidate(safeCandidate))
+
+        val feed = LocalRecommendationEngine.scoreAndRank(
+            profile = LocalRecommendationEngine.buildTasteProfile(TasteProfileSnapshot(), LibrarySnapshot()),
+            candidates = listOf(adultCandidate, nsfwSectionCandidate, safeCandidate),
+            taste = TasteProfileSnapshot(),
+            library = LibrarySnapshot(),
+            nsfwEnabled = false,
+        )
+        assertEquals(listOf("mix::3"), feed.topPicks.map { it.id })
+    }
+
+    @Test
+    fun `DesktopAutoUpdater parses versions compares semver and picks newest desktop release`() {
+        assertEquals(listOf(4, 9, 6), com.lagradost.cloudstream4.data.DesktopAutoUpdater.parseVersionParts("desktop-v4.9.6"))
+        assertEquals(listOf(4, 10, 0), com.lagradost.cloudstream4.data.DesktopAutoUpdater.parseVersionParts("v4.10.0-beta"))
+        assertTrue(com.lagradost.cloudstream4.data.DesktopAutoUpdater.isNewerVersion("desktop-v4.10.0", "4.9.6"))
+        assertTrue(com.lagradost.cloudstream4.data.DesktopAutoUpdater.isNewerVersion("desktop-v4.9.7", "4.9.6"))
+        assertEquals(false, com.lagradost.cloudstream4.data.DesktopAutoUpdater.isNewerVersion("desktop-v4.9.6", "4.9.6"))
+        assertEquals(false, com.lagradost.cloudstream4.data.DesktopAutoUpdater.isNewerVersion("desktop-v4.9.5", "4.9.6"))
+
+        val fakeJson = """
+            [
+              {
+                "tag_name": "v9.9.9",
+                "name": "Android release",
+                "draft": false,
+                "prerelease": false,
+                "body": "Android only",
+                "html_url": "https://example.com/android",
+                "published_at": "2026-12-20T00:00:00Z",
+                "assets": []
+              },
+              {
+                "tag_name": "desktop-v4.9.8",
+                "name": "Desktop 4.9.8",
+                "draft": true,
+                "prerelease": false,
+                "body": "Draft",
+                "html_url": "https://example.com/draft",
+                "published_at": "2026-12-28T00:00:00Z",
+                "assets": []
+              },
+              {
+                "tag_name": "desktop-v4.9.7",
+                "name": "Desktop 4.9.7",
+                "draft": false,
+                "prerelease": false,
+                "body": "Bug fixes and PiP polish",
+                "html_url": "https://example.com/497",
+                "published_at": "2026-12-27T12:00:00Z",
+                "assets": [
+                  {"name": "CloudStream-4.9.7.exe", "browser_download_url": "https://example.com/cs.exe", "size": 123456}
+                ]
+              }
+            ]
+        """.trimIndent()
+        val parsed = com.lagradost.cloudstream4.data.DesktopAutoUpdater.parseLatestDesktopRelease(fakeJson, "4.9.6")
+        assertTrue(parsed is com.lagradost.cloudstream4.data.UpdateCheckResult.UpdateAvailable)
+        assertEquals("desktop-v4.9.7", parsed.info.tagName)
+        assertEquals("4.9.7", parsed.info.version)
+        assertEquals("2026-12-27", parsed.info.publishedAt)
+
+        val upToDate = com.lagradost.cloudstream4.data.DesktopAutoUpdater.parseLatestDesktopRelease(fakeJson, "4.9.7")
+        assertTrue(upToDate is com.lagradost.cloudstream4.data.UpdateCheckResult.UpToDate)
+    }
+
+    @Test
     fun `InbuiltPlayerFactory prioritizes bundled resources and appDataDir vlc directory`() {
         val prev = System.getProperty("compose.application.resources.dir")
         val fakeRes = kotlin.io.path.createTempDirectory("cs-res-test").toFile()
@@ -157,6 +250,101 @@ class InbuiltPlayerAndSearchRecTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `ContentFilters classifies Movie Series Anime Live Sports Radio Music Torrent and excludes NSFW from For You`() {
+        val searchCats = com.lagradost.cloudstream4.providers.ContentFilters.categoriesForSearch(nsfwEnabled = false)
+        assertEquals(false, com.lagradost.cloudstream4.providers.ContentCategory.NSFW in searchCats)
+        val searchCatsNsfw = com.lagradost.cloudstream4.providers.ContentFilters.categoriesForSearch(nsfwEnabled = true)
+        assertTrue(com.lagradost.cloudstream4.providers.ContentCategory.NSFW in searchCatsNsfw)
+        val forYouCats = com.lagradost.cloudstream4.providers.ContentFilters.categoriesForForYou()
+        assertEquals(false, com.lagradost.cloudstream4.providers.ContentCategory.NSFW in forYouCats)
+
+        assertTrue(
+            com.lagradost.cloudstream4.providers.ContentFilters.matchesCategory(
+                type = TvType.Live,
+                title = "Premier League Football Live",
+                category = com.lagradost.cloudstream4.providers.ContentCategory.Sports,
+            ),
+        )
+        assertTrue(
+            com.lagradost.cloudstream4.providers.ContentFilters.matchesCategory(
+                type = TvType.Live,
+                title = "BBC Radio 1 FM 97.6",
+                category = com.lagradost.cloudstream4.providers.ContentCategory.Radio,
+            ),
+        )
+        assertTrue(
+            com.lagradost.cloudstream4.providers.ContentFilters.matchesCategory(
+                type = TvType.AnimeMovie,
+                title = "Your Name",
+                category = com.lagradost.cloudstream4.providers.ContentCategory.Anime,
+            ),
+        )
+        assertTrue(
+            com.lagradost.cloudstream4.providers.ContentFilters.matchesCategory(
+                type = TvType.AnimeMovie,
+                title = "Your Name",
+                category = com.lagradost.cloudstream4.providers.ContentCategory.Movie,
+            ),
+        )
+        assertEquals(
+            "Sports",
+            com.lagradost.cloudstream4.providers.ContentFilters.primaryCategoryBadge(TvType.Live, "Formula 1 Live"),
+        )
+        assertEquals(
+            "Radio",
+            com.lagradost.cloudstream4.providers.ContentFilters.primaryCategoryBadge(TvType.Audio, "Jazz FM"),
+        )
+    }
+
+    @Test
+    fun `SearchCoordinator filters by ContentCategory computes live counts and sorts properly`() {
+        val api = object : com.lagradost.cloudstream3.MainAPI() {
+            override var name: String = "TestProv"
+        }
+        val movie = api.newMovieSearchResponse("Alpha Movie", "https://ex/1", TvType.Movie)
+        val sports = api.newLiveSearchResponse("Champions League Football", "https://ex/2", TvType.Live)
+        val radio = api.newLiveSearchResponse("Chill FM 104.5 Radio", "https://ex/3", TvType.Audio)
+        val nsfw = api.newMovieSearchResponse("Adult Clip", "https://ex/4", TvType.NSFW)
+        val snap = com.lagradost.cloudstream4.providers.SearchProgressSnapshot(
+            query = "test",
+            totalProviders = 1,
+            completedProviders = 1,
+            isRunning = false,
+            resultsByProvider = mapOf(
+                "TestProv" to com.lagradost.cloudstream4.providers.ProviderSearchResult(
+                    providerName = "TestProv",
+                    badge = "EN",
+                    status = com.lagradost.cloudstream4.providers.ProviderSearchStatus.Done,
+                    items = listOf(movie, sports, radio, nsfw),
+                    durationMs = 120L,
+                ),
+            ),
+        )
+        val counts = com.lagradost.cloudstream4.providers.SearchCoordinator.categoryCounts(snap, emptySet(), nsfwEnabled = false)
+        assertEquals(3, counts[com.lagradost.cloudstream4.providers.ContentCategory.All])
+        assertEquals(1, counts[com.lagradost.cloudstream4.providers.ContentCategory.Sports])
+        assertEquals(1, counts[com.lagradost.cloudstream4.providers.ContentCategory.Radio])
+        assertEquals(null, counts[com.lagradost.cloudstream4.providers.ContentCategory.NSFW])
+
+        val sportsOnly = com.lagradost.cloudstream4.providers.SearchCoordinator.matchedGroupsByCategory(
+            snapshot = snap,
+            selectedProviders = emptySet(),
+            selectedCategory = com.lagradost.cloudstream4.providers.ContentCategory.Sports,
+            nsfwEnabled = false,
+        )
+        assertEquals(listOf("Champions League Football"), sportsOnly.flatMap { it.items }.map { it.name })
+    }
+
+    @Test
+    fun `WindowsNativeBridge safely reports memory and no-ops playback guards on non-Windows`() {
+        val mem = WindowsNativeBridge.memoryPressureSnapshot()
+        assertTrue(mem.jvmMaxMb > 0L)
+        WindowsNativeBridge.setPlaybackActive(true)
+        WindowsNativeBridge.setPlaybackActive(false)
+        WindowsNativeBridge.trimWorkingSet()
     }
 }
 

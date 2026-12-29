@@ -25,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,16 +35,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream4.AppSettings
+import com.lagradost.cloudstream4.DesktopAppInfo
 import com.lagradost.cloudstream4.DesktopPaths
 import com.lagradost.cloudstream4.DesktopPlayerKind
 import com.lagradost.cloudstream4.DesktopPreferences
 import com.lagradost.cloudstream4.compose.BlackButton
 import com.lagradost.cloudstream4.compose.WhiteButton
+import com.lagradost.cloudstream4.data.DesktopAutoUpdater
 import com.lagradost.cloudstream4.data.DesktopBackup
 import com.lagradost.cloudstream4.data.DesktopRepositoryManager
 import com.lagradost.cloudstream4.data.DesktopStorage
+import com.lagradost.cloudstream4.data.DesktopUpdateInfo
 import com.lagradost.cloudstream4.data.DirectStreamStore
 import com.lagradost.cloudstream4.data.LibraryStore
+import com.lagradost.cloudstream4.data.UpdateCheckResult
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_folder_open
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_downloads
@@ -51,6 +56,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_extensions
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_nav_settings_outline
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_open_in_new
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_play
+import com.lagradost.cloudstream4.desktop.generated.resources.ic_update
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_warning
 import com.lagradost.cloudstream4.player.ExternalPlayerLauncher
 import com.lagradost.cloudstream4.providers.ContentFilters
@@ -61,6 +67,7 @@ import com.mihon.presentation.settings.widget.ListPreferenceWidget
 import com.mihon.presentation.settings.widget.PreferenceGroupHeader
 import com.mihon.presentation.settings.widget.SwitchPreferenceWidget
 import com.mihon.presentation.settings.widget.TextPreferenceWidget
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 
 @Composable
@@ -79,6 +86,7 @@ fun SettingsScreen(
     onNotify: (String) -> Unit,
     tasteStore: com.lagradost.cloudstream4.data.LocalTasteStore? = null,
 ) {
+    val scope = rememberCoroutineScope()
     var detectedPlayersText by remember {
         mutableStateOf(
             ExternalPlayerLauncher.detectInstalledPlayers()
@@ -107,6 +115,10 @@ fun SettingsScreen(
     var pauseLearning by remember { mutableStateOf(desktopPrefs.pauseTasteLearning.get()) }
     var incognitoSearch by remember { mutableStateOf(desktopPrefs.incognitoSearch.get()) }
     var privateMode by remember { mutableStateOf(desktopPrefs.privateMode.get()) }
+    var autoCheckUpdates by remember { mutableStateOf(desktopPrefs.autoCheckUpdates.get()) }
+    var checkingUpdates by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf("Installed version: v${DesktopAppInfo.VERSION}") }
+    var pendingUpdate by remember { mutableStateOf<DesktopUpdateInfo?>(null) }
     val listState = rememberLazyListState()
 
     val preferredMedia by settings.provider.preferredMedia.changes()
@@ -389,7 +401,7 @@ fun SettingsScreen(
                 SwitchPreferenceWidget(
                     title = "Use Inbuilt Media Player",
                     subtitle = if (playerKind == DesktopPlayerKind.Inbuilt) {
-                        "Playing inside CloudStream with built-in subtitle, audio, quality & brightness controls"
+                        "Playing inside CloudStream with built-in subtitle, audio, quality & On-Screen Mini (PiP) controls"
                     } else {
                         "Currently using external player (${playerKind.displayName})"
                     },
@@ -655,6 +667,48 @@ fun SettingsScreen(
                 )
             }
 
+            item { PreferenceGroupHeader("Updates") }
+            item {
+                SwitchPreferenceWidget(
+                    title = "Auto-check Updates on Startup",
+                    subtitle = "Automatically check GitHub releases for new CloudStream Desktop versions",
+                    checked = autoCheckUpdates,
+                    onCheckedChanged = { enabled ->
+                        autoCheckUpdates = enabled
+                        desktopPrefs.autoCheckUpdates.set(enabled)
+                    },
+                )
+            }
+            item {
+                TextPreferenceWidget(
+                    title = if (checkingUpdates) "Checking for Updates..." else "Check for Updates",
+                    subtitle = updateStatusText,
+                    icon = painterResource(Res.drawable.ic_update),
+                    onPreferenceClick = {
+                        if (checkingUpdates) return@TextPreferenceWidget
+                        checkingUpdates = true
+                        updateStatusText = "Checking GitHub releases..."
+                        scope.launch {
+                            when (val result = DesktopAutoUpdater.checkForUpdates()) {
+                                is UpdateCheckResult.UpdateAvailable -> {
+                                    updateStatusText = "Update available: v${result.info.version}"
+                                    pendingUpdate = result.info
+                                }
+                                is UpdateCheckResult.UpToDate -> {
+                                    updateStatusText = "You're up to date (v${DesktopAppInfo.VERSION})"
+                                    onNotify("CloudStream Desktop is up to date (v${DesktopAppInfo.VERSION})")
+                                }
+                                is UpdateCheckResult.Failed -> {
+                                    updateStatusText = result.message
+                                    onNotify("Update check failed: ${result.message}")
+                                }
+                            }
+                            checkingUpdates = false
+                        }
+                    },
+                )
+            }
+
             item { PreferenceGroupHeader("About") }
             item {
                 TextPreferenceWidget(
@@ -665,9 +719,27 @@ fun SettingsScreen(
                 )
             }
             item {
+                val mem = remember { com.lagradost.cloudstream4.WindowsNativeBridge.memoryPressureSnapshot() }
+                val sysText = if (mem.systemTotalMb != null && mem.systemFreeMb != null) {
+                    " · System free ${mem.systemFreeMb} / ${mem.systemTotalMb} MB"
+                } else {
+                    ""
+                }
+                TextPreferenceWidget(
+                    title = "Optimize Memory (Trim RAM)",
+                    subtitle = "App heap ${mem.jvmUsedMb} / ${mem.jvmMaxMb} MB (${mem.jvmUsagePercent}%)$sysText",
+                    icon = null,
+                    onPreferenceClick = {
+                        System.gc()
+                        com.lagradost.cloudstream4.WindowsNativeBridge.trimWorkingSet()
+                        onNotify("Requested memory optimization & working-set trim")
+                    },
+                )
+            }
+            item {
                 TextPreferenceWidget(
                     title = "CloudStream Desktop",
-                    subtitle = "Version 4.9.2, ${System.getProperty("os.name")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}",
+                    subtitle = "Version ${DesktopAppInfo.VERSION}, ${System.getProperty("os.name")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}",
                     icon = painterResource(Res.drawable.ic_open_in_new),
                     onPreferenceClick = {
                         DesktopPaths.openUrl("https://github.com/mohamedrihsab/cloudstream")
@@ -680,6 +752,18 @@ fun SettingsScreen(
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
+    }
+
+    pendingUpdate?.let { update ->
+        DesktopUpdateDialog(
+            update = update,
+            onSkipVersion = { tag ->
+                desktopPrefs.skippedUpdateTag.set(tag)
+                onNotify("Skipped $tag")
+            },
+            onDismiss = { pendingUpdate = null },
+            onNotify = onNotify,
+        )
     }
 }
 

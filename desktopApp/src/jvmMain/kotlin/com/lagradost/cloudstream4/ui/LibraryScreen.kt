@@ -20,8 +20,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -196,7 +198,7 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize().padding(end = 10.dp),
                     ) {
-                        items(snapshot.history, key = { "${it.itemId}::${it.episodeKey.orEmpty()}" }) { entry ->
+                        itemsIndexed(snapshot.history, key = { idx, it -> "${idx}_${it.itemId}::${it.episodeKey.orEmpty()}" }) { _, entry ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -277,7 +279,7 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
                         modifier = Modifier.fillMaxSize().padding(end = 10.dp),
                     ) {
-                        items(filteredItems, key = { it.id }) { item ->
+                        gridItemsIndexed(filteredItems, key = { idx, item -> "${idx}_${item.id}" }) { _, item ->
                             val epProgress = if (item.watchedEpisodes.isNotEmpty()) {
                                 if (item.totalEpisodes != null) "${item.watchedEpisodes.size}/${item.totalEpisodes} ep"
                                 else "${item.watchedEpisodes.size} ep"

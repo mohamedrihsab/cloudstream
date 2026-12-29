@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -57,16 +58,48 @@ class DesktopDownloadManager(
         }
     }
 
-    private fun persist(list: List<DownloadTask>) {
-        runCatching { DesktopStorage.writeJsonAtomic(downloadsFile, list) }
+    @Volatile
+    private var lastPersistMs = 0L
+
+    private fun persist(list: List<DownloadTask>, immediate: Boolean = true) {
+        if (immediate) {
+            lastPersistMs = System.currentTimeMillis()
+            runCatching { DesktopStorage.writeJsonAtomic(downloadsFile, list, compact = true) }
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastPersistMs >= 2_500L) {
+                lastPersistMs = now
+                DesktopStorage.writeJsonAsync(downloadsFile, list, compact = true)
+            }
+        }
     }
 
-    private fun updateTask(id: String, transform: (DownloadTask) -> DownloadTask) {
+    private fun updateTask(
+        id: String,
+        immediatePersist: Boolean = true,
+        transform: (DownloadTask) -> DownloadTask,
+    ) {
+        val next: List<DownloadTask>
         synchronized(lock) {
-            val next = _tasks.value.map { if (it.id == id) transform(it) else it }
+            var found = false
+            next = _tasks.value.map {
+                if (it.id == id) {
+                    found = true
+                    transform(it)
+                } else it
+            }
+            if (!found) return
             _tasks.value = next
-            persist(next)
         }
+        persist(next, immediate = immediatePersist)
+    }
+
+    fun shutdown() {
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        pausedIds.clear()
+        val snap = synchronized(lock) { _tasks.value }
+        persist(snap, immediate = true)
     }
 
     fun enqueue(
@@ -91,11 +124,12 @@ class DesktopDownloadManager(
             status = DownloadStatus.Queued,
         )
 
+        val next: List<DownloadTask>
         synchronized(lock) {
-            val next = listOf(task) + _tasks.value
+            next = listOf(task) + _tasks.value
             _tasks.value = next
-            persist(next)
         }
+        persist(next, immediate = true)
 
         startJob(task, resumePartial = false)
         return task
@@ -145,12 +179,13 @@ class DesktopDownloadManager(
     }
 
     fun moveToFront(id: String) {
+        val next: List<DownloadTask>
         synchronized(lock) {
             val target = _tasks.value.firstOrNull { it.id == id } ?: return
-            val next = listOf(target) + _tasks.value.filterNot { it.id == id }
+            next = listOf(target) + _tasks.value.filterNot { it.id == id }
             _tasks.value = next
-            persist(next)
         }
+        persist(next, immediate = true)
     }
 
     fun pauseAll() {
@@ -184,19 +219,21 @@ class DesktopDownloadManager(
         if (deleteFile && existing != null) {
             runCatching { File(existing.outputPath).delete() }
         }
+        val next: List<DownloadTask>
         synchronized(lock) {
-            val next = _tasks.value.filterNot { it.id == id }
+            next = _tasks.value.filterNot { it.id == id }
             _tasks.value = next
-            persist(next)
         }
+        persist(next, immediate = true)
     }
 
     fun clearCompleted() {
+        val next: List<DownloadTask>
         synchronized(lock) {
-            val next = _tasks.value.filterNot { it.status == DownloadStatus.Completed }
+            next = _tasks.value.filterNot { it.status == DownloadStatus.Completed }
             _tasks.value = next
-            persist(next)
         }
+        persist(next, immediate = true)
     }
 
     private fun startJob(task: DownloadTask, resumePartial: Boolean) {
@@ -239,6 +276,7 @@ class DesktopDownloadManager(
                         )
                     }
                 } finally {
+                    pausedIds.remove(task.id)
                     jobs.remove(task.id)
                 }
             }
@@ -255,51 +293,56 @@ class DesktopDownloadManager(
         } else {
             task.headers
         }
-        val response = app.get(task.url, headers = requestHeaders).okhttpResponse
-        if (!response.isSuccessful) {
-            throw IllegalStateException("HTTP ${response.code} ${response.message}")
-        }
-        val appendMode = existingBytes > 0L && response.code == 206
-        val body = response.body
-        val remainingLen = body.contentLength().takeIf { it > 0L }
-        val total = when {
-            appendMode && remainingLen != null -> existingBytes + remainingLen
-            remainingLen != null -> remainingLen
-            else -> null
-        }
-        var downloaded = if (appendMode) existingBytes else 0L
-        var lastEmitMs = System.currentTimeMillis()
-        var lastBytes = downloaded
+        app.get(task.url, headers = requestHeaders).okhttpResponse.use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("HTTP ${response.code} ${response.message}")
+            }
+            val appendMode = existingBytes > 0L && response.code == 206
+            val body = response.body
+            val remainingLen = body.contentLength().takeIf { it > 0L }
+            val total = when {
+                appendMode && remainingLen != null -> existingBytes + remainingLen
+                remainingLen != null -> remainingLen
+                else -> null
+            }
+            var downloaded = if (appendMode) existingBytes else 0L
+            var lastEmitMs = System.currentTimeMillis()
+            var lastBytes = downloaded
+            val ctx = kotlinx.coroutines.currentCoroutineContext()
 
-        body.byteStream().use { input ->
-            java.io.FileOutputStream(outputFile, appendMode).use { output ->
-                val buffer = ByteArray(32 * 1024)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    output.write(buffer, 0, read)
-                    downloaded += read
-                    val now = System.currentTimeMillis()
-                    if (now - lastEmitMs >= 300L) {
-                        val deltaBytes = downloaded - lastBytes
-                        val deltaSec = (now - lastEmitMs).coerceAtLeast(1L) / 1000.0
-                        val speed = if (deltaSec > 0) (deltaBytes / deltaSec).toLong() else 0L
-                        lastEmitMs = now
-                        lastBytes = downloaded
-                        updateTask(task.id) {
-                            it.copy(
-                                bytesDownloaded = downloaded,
-                                totalBytes = total,
-                                speedBytesPerSec = speed,
-                                updatedAtMs = now,
-                            )
+            body.byteStream().use { input ->
+                java.io.FileOutputStream(outputFile, appendMode).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        if (!kotlinx.coroutines.currentCoroutineContext().let { ctx.get(kotlinx.coroutines.Job)?.isActive ?: true }) {
+                            throw CancellationException("Download canceled")
+                        }
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitMs >= 300L) {
+                            val deltaBytes = downloaded - lastBytes
+                            val deltaSec = (now - lastEmitMs).coerceAtLeast(1L) / 1000.0
+                            val speed = if (deltaSec > 0) (deltaBytes / deltaSec).toLong() else 0L
+                            lastEmitMs = now
+                            lastBytes = downloaded
+                            updateTask(task.id, immediatePersist = false) {
+                                it.copy(
+                                    bytesDownloaded = downloaded,
+                                    totalBytes = total,
+                                    speedBytesPerSec = speed,
+                                    updatedAtMs = now,
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-        updateTask(task.id) {
-            it.copy(bytesDownloaded = downloaded, totalBytes = total ?: downloaded, speedBytesPerSec = 0L)
+            updateTask(task.id, immediatePersist = true) {
+                it.copy(bytesDownloaded = downloaded, totalBytes = total ?: downloaded, speedBytesPerSec = 0L)
+            }
         }
     }
 
@@ -327,30 +370,34 @@ class DesktopDownloadManager(
         var totalBytes = if (appendMode) outputFile.length() else 0L
         var lastEmitMs = System.currentTimeMillis()
         var lastBytes = totalBytes
+        val ctx = kotlinx.coroutines.currentCoroutineContext()
 
         java.io.FileOutputStream(outputFile, appendMode).use { output ->
+            val buffer = ByteArray(32 * 1024)
             for (index in startIndex until segments.size) {
+                if (!ctx.isActive) throw CancellationException("HLS download canceled")
                 val segmentUrl = segments[index]
-                val resp = app.get(segmentUrl, headers = task.headers).okhttpResponse
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("Segment ${index + 1} HTTP ${resp.code}")
-                }
-                resp.body.byteStream().use { segIn ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val read = segIn.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        totalBytes += read
+                app.get(segmentUrl, headers = task.headers).okhttpResponse.use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("Segment ${index + 1} HTTP ${resp.code}")
+                    }
+                    resp.body.byteStream().use { segIn ->
+                        while (true) {
+                            if (!ctx.isActive) throw CancellationException("HLS download canceled")
+                            val read = segIn.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            totalBytes += read
+                        }
                     }
                 }
                 val now = System.currentTimeMillis()
-                if (now - lastEmitMs >= 250L || index == segments.lastIndex) {
+                if (now - lastEmitMs >= 300L || index == segments.lastIndex) {
                     val deltaSec = (now - lastEmitMs).coerceAtLeast(1L) / 1000.0
                     val speed = ((totalBytes - lastBytes) / deltaSec).toLong().coerceAtLeast(0L)
                     lastEmitMs = now
                     lastBytes = totalBytes
-                    updateTask(task.id) {
+                    updateTask(task.id, immediatePersist = (index == segments.lastIndex)) {
                         it.copy(
                             bytesDownloaded = totalBytes,
                             completedSegments = index + 1,

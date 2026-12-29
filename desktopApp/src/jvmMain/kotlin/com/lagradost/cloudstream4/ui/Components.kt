@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
@@ -562,7 +563,7 @@ fun SectionCarousel(
             horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4),
             modifier = Modifier.desktopHorizontalWheelScroll(listState, scope, captureVerticalWheel = false),
         ) {
-            items(items, key = { "${it.apiName}::${it.url}" }) { item ->
+            itemsIndexed(items, key = { idx, it -> "${idx}_${it.apiName}::${it.url}" }) { _, item ->
                 val rating = item.score?.toDouble(10)?.takeIf { it > 0.0 }?.let { "%.1f".format(it) }
                 val itemId = "${item.apiName}::${item.url}"
                 PosterCard(
@@ -600,7 +601,12 @@ fun formatTvTypeBadge(type: TvType?): String? = when (type) {
     TvType.Documentary -> "Doc"
     TvType.Live -> "Live"
     TvType.AsianDrama -> "Drama"
+    TvType.Music -> "Music"
+    TvType.Audio -> "Radio"
+    TvType.Podcast -> "Podcast"
+    TvType.AudioBook -> "Audiobook"
     TvType.Torrent -> "Torrent"
+    TvType.Video -> "Video"
     TvType.NSFW -> "NSFW"
     else -> null
 }

@@ -41,6 +41,16 @@ import org.jetbrains.compose.resources.stringResource
 import java.awt.Dimension
 
 fun main() {
+    val crashFile = java.io.File(DesktopPaths.configDir, "crash.log")
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        DesktopStorage.appendCrashLog(crashFile, thread.name, throwable)
+    }
+
+    if (!WindowsNativeBridge.tryAcquireSingleInstanceLock()) {
+        // Another instance is already running on Windows; avoid spawning a duplicate RAM-heavy process
+        return
+    }
+
     val appSettings = AppSettings()
     val desktopPrefs = DesktopPreferences()
     val savedWindow = if (desktopPrefs.rememberWindowBounds.get()) {
@@ -63,6 +73,14 @@ fun main() {
         manager = repoManager,
     )
 
+    Runtime.getRuntime().addShutdownHook(Thread({
+        runCatching { downloadManager.shutdown() }
+        runCatching { libraryStore.flush() }
+        runCatching { tasteStore.flush() }
+        runCatching { DesktopStorage.flushAsyncWrites() }
+        runCatching { WindowsNativeBridge.shutdown() }
+    }, "cloudstream-shutdown"))
+
     application {
         LaunchedEffect(Unit) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -73,14 +91,15 @@ fun main() {
             ImageLoader.Builder(context)
                 .components { add(KtorNetworkFetcherFactory()) }
                 .memoryCache {
+                    // Cap decoded poster RAM at 12% of JVM heap (halved from 25% for lean Windows footprint)
                     MemoryCache.Builder()
-                        .maxSizePercent(context, 0.25)
+                        .maxSizePercent(context, 0.12)
                         .build()
                 }
                 .diskCache {
                     DiskCache.Builder()
                         .directory(DesktopPaths.imageCacheDir)
-                        .maxSizeBytes(256L * 1024 * 1024)
+                        .maxSizeBytes(128L * 1024 * 1024)
                         .build()
                 }
                 .crossfade(true)
@@ -113,8 +132,14 @@ fun main() {
             mutableStateOf(DesktopThemeUtils.parsePrimaryColor(appSettings.ui.primaryColor.get()))
         }
 
+        var isAlwaysOnTop by remember { mutableStateOf(false) }
+        var isMiniModeState by remember { mutableStateOf(false) }
+        var isFullscreenState by remember { mutableStateOf(false) }
+        var onAppClosingHook by remember { mutableStateOf<(() -> Unit)?>(null) }
+
         fun persistWindowBounds() {
             if (!desktopPrefs.rememberWindowBounds.get()) return
+            if (isMiniModeState || isFullscreenState) return
             runCatching {
                 val data = WindowStateData(
                     widthDp = windowState.size.width.value,
@@ -123,21 +148,59 @@ fun main() {
                     posY = (windowState.position as? WindowPosition.Absolute)?.y?.value,
                     maximized = windowState.placement == WindowPlacement.Maximized,
                 )
-                DesktopStorage.writeJsonAtomic(DesktopPaths.windowStateFile, data)
+                DesktopStorage.writeJsonAtomic(DesktopPaths.windowStateFile, data, compact = true)
             }
         }
 
         Window(
             onCloseRequest = {
+                runCatching { onAppClosingHook?.invoke() }
+                runCatching { downloadManager.shutdown() }
+                runCatching { libraryStore.flush() }
+                runCatching { tasteStore.flush() }
+                runCatching { DesktopStorage.flushAsyncWrites() }
                 persistWindowBounds()
+                runCatching { WindowsNativeBridge.shutdown() }
                 exitApplication()
             },
             state = windowState,
+            alwaysOnTop = isAlwaysOnTop,
             title = stringResource(Res.string.app_name),
             icon = painterResource(Res.drawable.default_icon),
         ) {
             LaunchedEffect(Unit) {
                 window.minimumSize = Dimension(900, 600)
+            }
+            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+            LaunchedEffect(themeMode, systemDark) {
+                val effectiveMode = if (themeMode == com.lagradost.cloudstream4.theme.CloudStreamThemeMode.FollowSystem) {
+                    if (systemDark) com.lagradost.cloudstream4.theme.CloudStreamThemeMode.Dark
+                    else com.lagradost.cloudstream4.theme.CloudStreamThemeMode.Light
+                } else themeMode
+                when (effectiveMode) {
+                    com.lagradost.cloudstream4.theme.CloudStreamThemeMode.Light -> WindowsNativeBridge.applyWindowTheme(
+                        window = window,
+                        useDarkTitleBar = false,
+                        captionRgb = 0xF8F9FB,
+                        borderRgb = 0xDCDFE6,
+                        textRgb = 0x17181C,
+                    )
+                    com.lagradost.cloudstream4.theme.CloudStreamThemeMode.Amoled,
+                    com.lagradost.cloudstream4.theme.CloudStreamThemeMode.AmoledLight -> WindowsNativeBridge.applyWindowTheme(
+                        window = window,
+                        useDarkTitleBar = true,
+                        captionRgb = 0x000000,
+                        borderRgb = 0x292B33,
+                        textRgb = 0xF3F4F7,
+                    )
+                    else -> WindowsNativeBridge.applyWindowTheme(
+                        window = window,
+                        useDarkTitleBar = true,
+                        captionRgb = 0x111114,
+                        borderRgb = 0x292B33,
+                        textRgb = 0xF1F2F6,
+                    )
+                }
             }
 
             var showSetup by remember { mutableStateOf(!desktopPrefs.hasCompletedSetup.get()) }
@@ -145,8 +208,131 @@ fun main() {
             val reduceMotion by desktopPrefs.reduceMotion.changes()
                 .collectAsState(initial = desktopPrefs.reduceMotion.get())
 
-            var isFullscreenState by remember { mutableStateOf(false) }
             var prevPlacement by remember { mutableStateOf(windowState.placement) }
+            var savedSizeBeforeMini by remember { mutableStateOf(windowState.size) }
+            var savedPosBeforeMini by remember { mutableStateOf(windowState.position) }
+            var savedPlacementBeforeMini by remember { mutableStateOf(windowState.placement) }
+            var savedOnTopBeforeMini by remember { mutableStateOf(false) }
+
+            lateinit var windowController: com.lagradost.cloudstream4.ui.DesktopWindowController
+
+            fun exitFullscreenIfActive() {
+                if (!isFullscreenState) return
+                val gd = window.graphicsConfiguration?.device
+                    ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
+                isFullscreenState = false
+                windowController.isFullscreen = false
+                runCatching {
+                    if (gd.fullScreenWindow === window) {
+                        gd.fullScreenWindow = null
+                    }
+                }
+                windowState.placement = prevPlacement
+                window.toFront()
+            }
+
+            fun exitMiniModeIfActive() {
+                if (!isMiniModeState) return
+                isMiniModeState = false
+                isAlwaysOnTop = savedOnTopBeforeMini
+                windowController.isMiniMode = false
+                windowController.isAlwaysOnTop = savedOnTopBeforeMini
+                window.minimumSize = Dimension(900, 600)
+                windowState.size = savedSizeBeforeMini
+                windowState.position = savedPosBeforeMini
+                windowState.placement = savedPlacementBeforeMini
+                window.toFront()
+            }
+
+            fun enterMiniMode() {
+                if (isMiniModeState) return
+                if (isFullscreenState) {
+                    exitFullscreenIfActive()
+                }
+                savedSizeBeforeMini = windowState.size
+                savedPosBeforeMini = windowState.position
+                savedPlacementBeforeMini = if (windowState.placement == WindowPlacement.Fullscreen) {
+                    WindowPlacement.Floating
+                } else {
+                    windowState.placement
+                }
+                savedOnTopBeforeMini = isAlwaysOnTop
+
+                val gc = window.graphicsConfiguration
+                    ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration
+                val bounds = gc.bounds
+                val insets = runCatching { java.awt.Toolkit.getDefaultToolkit().getScreenInsets(gc) }
+                    .getOrDefault(java.awt.Insets(0, 0, 0, 0))
+                val scaleX = runCatching { gc.defaultTransform.scaleX }.getOrDefault(1.0).coerceAtLeast(1.0)
+                val scaleY = runCatching { gc.defaultTransform.scaleY }.getOrDefault(1.0).coerceAtLeast(1.0)
+
+                val miniWdp = 480f
+                val miniHdp = 270f
+                val marginDp = 24f
+
+                val rightDp = ((bounds.x + bounds.width - insets.right) / scaleX).toFloat()
+                val bottomDp = ((bounds.y + bounds.height - insets.bottom) / scaleY).toFloat()
+                val targetXdp = (rightDp - miniWdp - marginDp).coerceAtLeast((bounds.x / scaleX).toFloat() + 12f)
+                val targetYdp = (bottomDp - miniHdp - marginDp).coerceAtLeast((bounds.y / scaleY).toFloat() + 12f)
+
+                window.minimumSize = Dimension(320, 180)
+                windowState.placement = WindowPlacement.Floating
+                windowState.size = DpSize(miniWdp.dp, miniHdp.dp)
+                windowState.position = WindowPosition.Absolute(targetXdp.dp, targetYdp.dp)
+                isMiniModeState = true
+                isAlwaysOnTop = true
+                windowController.isMiniMode = true
+                windowController.isAlwaysOnTop = true
+                window.toFront()
+            }
+
+            fun toggleFullscreen() {
+                if (isMiniModeState) {
+                    exitMiniModeIfActive()
+                }
+                val gd = window.graphicsConfiguration?.device
+                    ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
+                if (!isFullscreenState) {
+                    prevPlacement = if (windowState.placement == WindowPlacement.Fullscreen) {
+                        WindowPlacement.Floating
+                    } else {
+                        windowState.placement
+                    }
+                    isFullscreenState = true
+                    windowController.isFullscreen = true
+                    windowState.placement = WindowPlacement.Fullscreen
+                    runCatching {
+                        if (gd.isFullScreenSupported) {
+                            gd.fullScreenWindow = window
+                        }
+                    }
+                    window.toFront()
+                    window.requestFocus()
+                } else {
+                    exitFullscreenIfActive()
+                }
+            }
+
+            windowController = remember {
+                com.lagradost.cloudstream4.ui.DesktopWindowController(
+                    onToggleFullscreenImpl = { toggleFullscreen() },
+                    onToggleMiniModeImpl = {
+                        if (isMiniModeState) exitMiniModeIfActive() else enterMiniMode()
+                    },
+                    onExitMiniModeImpl = { exitMiniModeIfActive() },
+                    onToggleAlwaysOnTopImpl = {
+                        val next = !isAlwaysOnTop
+                        isAlwaysOnTop = next
+                        windowController.isAlwaysOnTop = next
+                        window.isAlwaysOnTop = next
+                    },
+                    onMoveWindowByImpl = { dx, dy ->
+                        runCatching {
+                            window.setLocation(window.x + dx, window.y + dy)
+                        }
+                    },
+                )
+            }
 
             CloudStreamTheme(mode = themeMode, primaryColor = primaryColor) {
                 com.lagradost.cloudstream4.ui.DesktopThemeEnhancer(mode = themeMode) {
@@ -186,36 +372,8 @@ fun main() {
                                 primaryColor = primaryColor,
                                 onThemeModeChange = { themeMode = it },
                                 onPrimaryColorChange = { primaryColor = it },
-                                isFullscreen = isFullscreenState,
-                                onToggleFullscreen = {
-                                    val gd = window.graphicsConfiguration?.device
-                                        ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
-                                    if (!isFullscreenState) {
-                                        prevPlacement = if (windowState.placement == WindowPlacement.Fullscreen) {
-                                            WindowPlacement.Floating
-                                        } else {
-                                            windowState.placement
-                                        }
-                                        isFullscreenState = true
-                                        windowState.placement = WindowPlacement.Fullscreen
-                                        runCatching {
-                                            if (gd.isFullScreenSupported) {
-                                                gd.fullScreenWindow = window
-                                            }
-                                        }
-                                        window.toFront()
-                                        window.requestFocus()
-                                    } else {
-                                        isFullscreenState = false
-                                        runCatching {
-                                            if (gd.fullScreenWindow === window) {
-                                                gd.fullScreenWindow = null
-                                            }
-                                        }
-                                        windowState.placement = prevPlacement
-                                        window.toFront()
-                                    }
-                                },
+                                windowController = windowController,
+                                onRegisterCloseHook = { hook -> onAppClosingHook = hook },
                                 initialTab = launchTab,
                                 onOpenSetup = { showSetup = true },
                             )

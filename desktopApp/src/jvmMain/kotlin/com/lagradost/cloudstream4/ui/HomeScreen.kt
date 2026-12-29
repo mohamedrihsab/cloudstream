@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -304,10 +305,10 @@ fun HomeScreen(
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                     modifier = Modifier.desktopHorizontalWheelScroll(continueRowState, scope, captureVerticalWheel = false),
                                 ) {
-                                    items(
+                                    itemsIndexed(
                                         librarySnapshot.history.take(12),
-                                        key = { "${it.itemId}::${it.episodeKey.orEmpty()}" }
-                                    ) { entry ->
+                                        key = { idx, entry -> "${idx}_${entry.itemId}::${entry.episodeKey.orEmpty()}" }
+                                    ) { _, entry ->
                                         PosterCard(
                                             title = entry.title,
                                             posterUrl = entry.posterUrl,
@@ -345,7 +346,7 @@ fun HomeScreen(
                         }
                     } else {
                         val favoriteIds = librarySnapshot.items.filter { it.isFavorite }.mapTo(hashSetOf()) { it.id }
-                        items(sections, key = { it.name }) { section ->
+                        itemsIndexed(sections, key = { idx, it -> "${idx}_${it.name}" }) { _, section ->
                             val canPaginate = activeProvider.hasMainPage && activeProvider.mainPage.isNotEmpty()
                             SectionCarousel(
                                 title = section.name,

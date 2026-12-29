@@ -4,7 +4,6 @@ import com.lagradost.cloudstream4.DesktopPaths
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import java.io.File
 
 class LibraryStore(
@@ -14,12 +13,25 @@ class LibraryStore(
     private val _snapshot = MutableStateFlow(DesktopStorage.readJson(file, LibrarySnapshot()))
     val snapshot: StateFlow<LibrarySnapshot> = _snapshot.asStateFlow()
 
-    private fun mutate(transform: (LibrarySnapshot) -> LibrarySnapshot) {
+    private fun mutate(
+        immediateDisk: Boolean = true,
+        transform: (LibrarySnapshot) -> LibrarySnapshot,
+    ) {
+        val next: LibrarySnapshot
         synchronized(lock) {
-            val next = transform(_snapshot.value)
+            next = transform(_snapshot.value)
             _snapshot.value = next
-            runCatching { DesktopStorage.writeJsonAtomic(file, next) }
         }
+        if (immediateDisk) {
+            runCatching { DesktopStorage.writeJsonAtomic(file, next, compact = true) }
+        } else {
+            DesktopStorage.writeJsonAsync(file, next, compact = true)
+        }
+    }
+
+    fun flush() {
+        val snap = synchronized(lock) { _snapshot.value }
+        runCatching { DesktopStorage.writeJsonAtomic(file, snap, compact = true) }
     }
 
     fun getItem(id: String): LibraryItem? = _snapshot.value.items.firstOrNull { it.id == id }
@@ -31,7 +43,7 @@ class LibraryStore(
         mutate { current ->
             val updated = item.copy(updatedAtMs = now)
             val without = current.items.filterNot { it.id == item.id }
-            current.copy(items = listOf(updated) + without)
+            current.copy(items = (listOf(updated) + without).take(MAX_LIBRARY_ITEMS))
         }
     }
 
@@ -47,10 +59,10 @@ class LibraryStore(
         totalEpisodes: Int? = null,
     ) {
         val id = itemId(apiName, url)
-        val existing = getItem(id)
         val now = System.currentTimeMillis()
-        upsertItem(
-            existing?.copy(
+        mutate { current ->
+            val existing = current.items.firstOrNull { it.id == id }
+            val updated = existing?.copy(
                 title = title,
                 type = type,
                 posterUrl = posterUrl ?: existing.posterUrl,
@@ -73,7 +85,8 @@ class LibraryStore(
                 addedAtMs = now,
                 updatedAtMs = now,
             )
-        )
+            current.copy(items = (listOf(updated) + current.items.filterNot { it.id == id }).take(MAX_LIBRARY_ITEMS))
+        }
     }
 
     fun toggleFavorite(
@@ -86,10 +99,10 @@ class LibraryStore(
         score: Double? = null,
     ) {
         val id = itemId(apiName, url)
-        val existing = getItem(id)
         val now = System.currentTimeMillis()
-        upsertItem(
-            existing?.copy(
+        mutate { current ->
+            val existing = current.items.firstOrNull { it.id == id }
+            val updated = existing?.copy(
                 isFavorite = !existing.isFavorite,
                 updatedAtMs = now,
             ) ?: LibraryItem(
@@ -106,7 +119,8 @@ class LibraryStore(
                 addedAtMs = now,
                 updatedAtMs = now,
             )
-        )
+            current.copy(items = (listOf(updated) + current.items.filterNot { it.id == id }).take(MAX_LIBRARY_ITEMS))
+        }
     }
 
     fun toggleEpisodeWatched(
@@ -119,17 +133,17 @@ class LibraryStore(
         totalEpisodes: Int? = null,
     ) {
         val id = itemId(apiName, url)
-        val existing = getItem(id)
-        val watched = existing?.watchedEpisodes.orEmpty()
-        val nextWatched = if (episodeKey in watched) watched - episodeKey else watched + episodeKey
         val now = System.currentTimeMillis()
-        val autoStatus = when {
-            existing != null -> existing.status
-            nextWatched.isNotEmpty() -> WatchStatus.Watching
-            else -> WatchStatus.PlanToWatch
-        }
-        upsertItem(
-            existing?.copy(
+        mutate { current ->
+            val existing = current.items.firstOrNull { it.id == id }
+            val watched = existing?.watchedEpisodes.orEmpty()
+            val nextWatched = if (episodeKey in watched) watched - episodeKey else watched + episodeKey
+            val autoStatus = when {
+                existing != null -> existing.status
+                nextWatched.isNotEmpty() -> WatchStatus.Watching
+                else -> WatchStatus.PlanToWatch
+            }
+            val updated = existing?.copy(
                 watchedEpisodes = nextWatched,
                 totalEpisodes = totalEpisodes ?: existing.totalEpisodes,
                 status = autoStatus,
@@ -147,7 +161,8 @@ class LibraryStore(
                 addedAtMs = now,
                 updatedAtMs = now,
             )
-        )
+            current.copy(items = (listOf(updated) + current.items.filterNot { it.id == id }).take(MAX_LIBRARY_ITEMS))
+        }
     }
 
     fun markEpisodesWatched(
@@ -161,15 +176,15 @@ class LibraryStore(
     ) {
         if (episodeKeys.isEmpty()) return
         val id = itemId(apiName, url)
-        val existing = getItem(id)
-        val nextWatched = existing?.watchedEpisodes.orEmpty() + episodeKeys
         val now = System.currentTimeMillis()
-        val autoStatus = when {
-            existing != null && existing.status != WatchStatus.PlanToWatch -> existing.status
-            else -> WatchStatus.Watching
-        }
-        upsertItem(
-            existing?.copy(
+        mutate { current ->
+            val existing = current.items.firstOrNull { it.id == id }
+            val nextWatched = existing?.watchedEpisodes.orEmpty() + episodeKeys
+            val autoStatus = when {
+                existing != null && existing.status != WatchStatus.PlanToWatch -> existing.status
+                else -> WatchStatus.Watching
+            }
+            val updated = existing?.copy(
                 watchedEpisodes = nextWatched,
                 totalEpisodes = totalEpisodes ?: existing.totalEpisodes,
                 status = autoStatus,
@@ -187,7 +202,8 @@ class LibraryStore(
                 addedAtMs = now,
                 updatedAtMs = now,
             )
-        )
+            current.copy(items = (listOf(updated) + current.items.filterNot { it.id == id }).take(MAX_LIBRARY_ITEMS))
+        }
     }
 
     fun removeItem(id: String) {
@@ -203,7 +219,7 @@ class LibraryStore(
             val filtered = current.history.filterNot {
                 it.itemId == entry.itemId && it.episodeKey == entry.episodeKey
             }
-            val nextHistory = (listOf(updated) + filtered).take(200)
+            val nextHistory = (listOf(updated) + filtered).take(MAX_HISTORY_ENTRIES)
             val items = if (entry.episodeKey != null) {
                 current.items.map { item ->
                     if (item.id == entry.itemId) {
@@ -230,9 +246,11 @@ class LibraryStore(
         if (positionSeconds <= 0L) return
         val now = System.currentTimeMillis()
         val markCompleted = durationSeconds > 0L && positionSeconds >= (durationSeconds * 0.90).toLong()
-        mutate { current ->
+        mutate(immediateDisk = false) { current ->
+            var changed = false
             val updatedHistory = current.history.map { entry ->
                 if (entry.itemId == itemId && entry.episodeKey == episodeKey) {
+                    changed = true
                     entry.copy(
                         positionSeconds = positionSeconds,
                         durationSeconds = durationSeconds.coerceAtLeast(entry.durationSeconds),
@@ -242,7 +260,8 @@ class LibraryStore(
             }
             val updatedItems = if (markCompleted && episodeKey != null) {
                 current.items.map { item ->
-                    if (item.id == itemId) {
+                    if (item.id == itemId && episodeKey !in item.watchedEpisodes) {
+                        changed = true
                         item.copy(
                             watchedEpisodes = item.watchedEpisodes + episodeKey,
                             updatedAtMs = now,
@@ -250,12 +269,12 @@ class LibraryStore(
                     } else item
                 }
             } else current.items
-            current.copy(history = updatedHistory, items = updatedItems)
+            if (!changed) current else current.copy(history = updatedHistory, items = updatedItems)
         }
     }
 
     fun clearHistory() {
-        mutate { it.copy(history = emptyList()) }
+        mutate(immediateDisk = true) { it.copy(history = emptyList()) }
     }
 
     fun removeHistoryEntry(itemId: String, episodeKey: String?) {
@@ -270,7 +289,8 @@ class LibraryStore(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
         mutate { current ->
-            val updated = (listOf(trimmed) + current.searchHistory.filterNot { it.equals(trimmed, ignoreCase = true) }).take(20)
+            val updated = (listOf(trimmed) + current.searchHistory.filterNot { it.equals(trimmed, ignoreCase = true) })
+                .take(MAX_SEARCH_HISTORY)
             current.copy(searchHistory = updated)
         }
     }
@@ -282,10 +302,16 @@ class LibraryStore(
     }
 
     fun clearSearchHistory() {
-        mutate { it.copy(searchHistory = emptyList()) }
+        mutate(immediateDisk = true) { it.copy(searchHistory = emptyList()) }
     }
 
     fun replaceSnapshot(snapshot: LibrarySnapshot) {
-        mutate { snapshot }
+        mutate(immediateDisk = true) { snapshot }
+    }
+
+    companion object {
+        const val MAX_LIBRARY_ITEMS = 2_000
+        const val MAX_HISTORY_ENTRIES = 200
+        const val MAX_SEARCH_HISTORY = 20
     }
 }

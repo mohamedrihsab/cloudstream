@@ -190,8 +190,82 @@ object SearchCoordinator {
         }
     }
 
+    /**
+     * Returns non-empty provider groups matching [selectedCategory] and sorted by [sortOrder].
+     */
+    fun matchedGroupsByCategory(
+        snapshot: SearchProgressSnapshot?,
+        selectedProviders: Set<String>,
+        selectedCategory: ContentCategory,
+        nsfwEnabled: Boolean,
+        sortOrder: SearchSortOrder = SearchSortOrder.Relevance,
+    ): List<ProviderSearchResult> {
+        snapshot ?: return emptyList()
+        val filtered = snapshot.resultsByProvider.values.mapNotNull { group ->
+            if (selectedProviders.isNotEmpty() && group.providerName !in selectedProviders) {
+                return@mapNotNull null
+            }
+            val items = group.items.filter { item ->
+                ContentFilters.filterSearchItem(item, nsfwEnabled) &&
+                    ContentFilters.matchesCategory(
+                        type = item.type,
+                        title = item.name,
+                        providerName = item.apiName,
+                        category = selectedCategory,
+                    )
+            }
+            if (items.isEmpty()) null else group.copy(items = sortItems(items, sortOrder))
+        }
+        return when (sortOrder) {
+            SearchSortOrder.Fastest -> filtered.sortedBy { it.durationMs }
+            SearchSortOrder.TopRated -> filtered.sortedByDescending { grp ->
+                grp.items.maxOfOrNull { it.score?.toDouble(10) ?: 0.0 } ?: 0.0
+            }
+            else -> filtered
+        }
+    }
+
+    fun sortItems(items: List<SearchResponse>, sortOrder: SearchSortOrder): List<SearchResponse> =
+        when (sortOrder) {
+            SearchSortOrder.TopRated -> items.sortedByDescending { it.score?.toDouble(10) ?: 0.0 }
+            SearchSortOrder.TitleAZ -> items.sortedBy { it.name.lowercase() }
+            SearchSortOrder.Relevance, SearchSortOrder.Fastest -> items
+        }
+
+    fun categoryCounts(
+        snapshot: SearchProgressSnapshot?,
+        selectedProviders: Set<String>,
+        nsfwEnabled: Boolean,
+    ): Map<ContentCategory, Int> {
+        snapshot ?: return emptyMap()
+        val pool = snapshot.resultsByProvider.values
+            .filter { selectedProviders.isEmpty() || it.providerName in selectedProviders }
+            .flatMap { it.items }
+            .filter { ContentFilters.filterSearchItem(it, nsfwEnabled) }
+        val counts = LinkedHashMap<ContentCategory, Int>()
+        for (cat in ContentFilters.categoriesForSearch(nsfwEnabled)) {
+            val n = pool.count { item ->
+                ContentFilters.matchesCategory(
+                    type = item.type,
+                    title = item.name,
+                    providerName = item.apiName,
+                    category = cat,
+                )
+            }
+            if (cat == ContentCategory.All || n > 0) {
+                counts[cat] = n
+            }
+        }
+        return counts
+    }
+
     fun flatItems(groups: List<ProviderSearchResult>): List<SearchResponse> =
         groups.flatMap { it.items }
+
+    fun flatItemsSorted(
+        groups: List<ProviderSearchResult>,
+        sortOrder: SearchSortOrder,
+    ): List<SearchResponse> = sortItems(groups.flatMap { it.items }, sortOrder)
 
     fun summaryBuckets(snapshot: SearchProgressSnapshot?): Triple<List<ProviderSearchResult>, List<ProviderSearchResult>, List<ProviderSearchResult>> {
         snapshot ?: return Triple(emptyList(), emptyList(), emptyList())
@@ -208,4 +282,11 @@ object SearchCoordinator {
         }
         return Triple(timedOut, failed, empty)
     }
+}
+
+enum class SearchSortOrder(val label: String) {
+    Relevance("Relevance"),
+    TopRated("Top Rated"),
+    TitleAZ("A–Z"),
+    Fastest("Fastest"),
 }

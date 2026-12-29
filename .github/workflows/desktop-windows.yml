@@ -5,6 +5,8 @@ on:
   push:
     tags:
       - "desktop-v*"
+      - "Win-*"
+      - "win-*"
   pull_request:
     paths:
       - "desktopApp/**"
@@ -155,10 +157,23 @@ jobs:
             desktopApp/build/compose/binaries/main/exe/*.exe
             desktopApp/build/compose/binaries/main/CloudStream-windows-x64-portable.zip
 
-      - name: Publish GitHub Release on desktop-v* tags
-        if: startsWith(github.ref, 'refs/tags/desktop-v')
+      - name: Prepare release metadata
+        if: startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/Win-') || startsWith(github.ref, 'refs/tags/win-')
+        id: rel_meta
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $title = $tag -replace '-', ' '
+          $isPre = ($tag -match 'alpha|beta|rc|pre' -or $tag -like 'Win-*' -or $tag -like 'win-*')
+          "title=$title" >> $env:GITHUB_OUTPUT
+          "prerelease=$($isPre.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: Publish GitHub Release on desktop-v* or Win-* tags
+        if: startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/Win-') || startsWith(github.ref, 'refs/tags/win-')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ steps.rel_meta.outputs.title }}
+          prerelease: ${{ steps.rel_meta.outputs.prerelease }}
           files: |
             desktopApp/build/compose/binaries/main/msi/*.msi
             desktopApp/build/compose/binaries/main/exe/*.exe

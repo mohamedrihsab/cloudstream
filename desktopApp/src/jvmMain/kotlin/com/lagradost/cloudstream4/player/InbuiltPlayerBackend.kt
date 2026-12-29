@@ -63,7 +63,6 @@ data class InbuiltPlayerState(
     val durationSeconds: Long = 0L,
     val volume: Int = 100,
     val isMuted: Boolean = false,
-    val brightnessPercent: Int = 100,
     val speed: Float = 1.0f,
     val aspectMode: PlayerAspectMode = PlayerAspectMode.Fit,
     val audioTracks: List<PlayerTrack> = emptyList(),
@@ -94,7 +93,6 @@ interface InbuiltPlayerBackend {
     fun seekBy(deltaSeconds: Long)
     fun setVolume(percent: Int)
     fun toggleMute()
-    fun setBrightness(percent: Int)
     fun setSpeed(rate: Float)
     fun setAspectMode(mode: PlayerAspectMode)
     fun selectAudioTrack(id: Int)
@@ -112,8 +110,6 @@ object InbuiltPlayerHelpers {
 
     fun clampVolume(percent: Int): Int = percent.coerceIn(0, 150)
 
-    fun clampBrightness(percent: Int): Int = percent.coerceIn(20, 150)
-
     fun clampSpeed(rate: Float): Float = rate.coerceIn(0.25f, 2.0f)
 
     fun nextAspectMode(current: PlayerAspectMode): PlayerAspectMode {
@@ -125,7 +121,6 @@ object InbuiltPlayerHelpers {
 object InbuiltPlayerFactory {
     fun create(
         initialVolume: Int = 100,
-        initialBrightness: Int = 100,
         initialSpeed: Float = 1.0f,
     ): InbuiltPlayerBackend {
         return runCatching {
@@ -147,7 +142,7 @@ object InbuiltPlayerFactory {
             } else {
                 "VLC Full Codecs (System)"
             }
-            VlcjInbuiltBackend(initialVolume, initialBrightness, initialSpeed, label)
+            VlcjInbuiltBackend(initialVolume, initialSpeed, label)
         }.getOrElse { err ->
             FallbackInbuiltBackend(
                 "Unable to initialize inbuilt media engine: ${err.message ?: err::class.simpleName}. You can download the built-in codec engine or open this stream in an external player.",
@@ -269,7 +264,6 @@ private class FallbackInbuiltBackend(reason: String) : InbuiltPlayerBackend {
     override fun seekBy(deltaSeconds: Long) = Unit
     override fun setVolume(percent: Int) = Unit
     override fun toggleMute() = Unit
-    override fun setBrightness(percent: Int) = Unit
     override fun setSpeed(rate: Float) = Unit
     override fun setAspectMode(mode: PlayerAspectMode) = Unit
     override fun selectAudioTrack(id: Int) = Unit
@@ -280,14 +274,12 @@ private class FallbackInbuiltBackend(reason: String) : InbuiltPlayerBackend {
 
 private class VlcjInbuiltBackend(
     initialVolume: Int,
-    initialBrightness: Int,
     initialSpeed: Float,
     backendLabel: String,
 ) : InbuiltPlayerBackend {
     private val _state = MutableStateFlow(
         InbuiltPlayerState(
             volume = InbuiltPlayerHelpers.clampVolume(initialVolume),
-            brightnessPercent = InbuiltPlayerHelpers.clampBrightness(initialBrightness),
             speed = InbuiltPlayerHelpers.clampSpeed(initialSpeed),
             backendName = backendLabel,
             nativeAvailable = true,
@@ -408,6 +400,7 @@ private class VlcjInbuiltBackend(
         val idx = uiBufferIdx
         val bmp = uiBitmaps[idx] ?: return currentFrame
         bmp.installPixels(uiCopyBytes)
+        bmp.notifyPixelsChanged()
         val img = uiImages[idx]
         uiBufferIdx = (idx + 1) and 1
         currentFrame = img
@@ -437,8 +430,13 @@ private class VlcjInbuiltBackend(
         _state.update {
             it.copy(
                 isReady = false,
+                isPlaying = false,
                 isBuffering = true,
                 bufferPercent = 0f,
+                positionSeconds = startPositionSeconds.coerceAtLeast(0L),
+                durationSeconds = 0L,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
                 errorMessage = null,
                 finished = false,
             )
@@ -446,8 +444,9 @@ private class VlcjInbuiltBackend(
         runCtrl {
             ensurePlayerInitialized(preloadSeconds)
             val player = mediaPlayer ?: return@runCtrl
+            runCatching { player.controls().stop() }
 
-            val cacheMs = preloadSeconds.coerceIn(4, 15) * 1000
+            val cacheMs = preloadSeconds.coerceIn(5, 60) * 1000
             val defaultUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
             val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
                 ?.takeIf { it.isNotBlank() } ?: defaultUa
@@ -481,10 +480,11 @@ private class VlcjInbuiltBackend(
 
     private fun ensurePlayerInitialized(preloadSeconds: Int) {
         if (mediaPlayer != null) return
-        val cacheMs = preloadSeconds.coerceIn(4, 15) * 1000
+        val cacheMs = preloadSeconds.coerceIn(5, 60) * 1000
         val f = runCatching {
             MediaPlayerFactory(
                 "--no-video-title-show",
+                "--no-osd",
                 "--network-caching=$cacheMs",
                 "--live-caching=$cacheMs",
                 "--file-caching=1500",
@@ -495,7 +495,7 @@ private class VlcjInbuiltBackend(
                 "--quiet",
             )
         }.getOrElse {
-            MediaPlayerFactory("--no-video-title-show", "--quiet")
+            MediaPlayerFactory("--no-video-title-show", "--no-osd", "--quiet")
         }
         val p = f.mediaPlayers().newEmbeddedMediaPlayer()
         val surface = f.videoSurfaces().newVideoSurface(
@@ -541,7 +541,7 @@ private class VlcjInbuiltBackend(
             }
 
             override fun finished(mediaPlayer: MediaPlayer) {
-                _state.update { it.copy(isPlaying = false, finished = true) }
+                _state.update { it.copy(isPlaying = false, isBuffering = false, finished = true) }
             }
 
             override fun error(mediaPlayer: MediaPlayer) {
@@ -560,12 +560,9 @@ private class VlcjInbuiltBackend(
 
     private fun applyInitialSettings(player: MediaPlayer) {
         val current = _state.value
+        runCatching { player.audio().setMute(current.isMuted || current.volume == 0) }
         runCatching { player.audio().setVolume(current.volume) }
         runCatching { player.controls().setRate(current.speed) }
-        runCatching {
-            player.video().setAdjustVideo(true)
-            player.video().setBrightness(current.brightnessPercent / 100f)
-        }
     }
 
     private fun refreshTracks(player: MediaPlayer) {
@@ -610,13 +607,20 @@ private class VlcjInbuiltBackend(
 
     override fun seekTo(seconds: Long) {
         val dur = _state.value.durationSeconds
-        val clamped = if (dur > 0L) seconds.coerceIn(0L, dur) else seconds.coerceAtLeast(0L)
+        if (dur <= 0L) {
+            // Avoid getting trapped in buffering state for live or unknown-duration streams
+            return
+        }
+        val clamped = seconds.coerceIn(0L, dur)
         _state.update { it.copy(positionSeconds = clamped, isBuffering = true) }
         runCtrl {
             val player = mediaPlayer ?: return@runCtrl
-            val seekable = runCatching { player.status().isSeekable }.getOrDefault(true)
+            val seekable = runCatching { player.status().isSeekable }.getOrDefault(false)
             if (seekable) {
                 runCatching { player.controls().setTime(clamped * 1000L) }
+                    .onFailure { _state.update { st -> st.copy(isBuffering = false) } }
+            } else {
+                _state.update { st -> st.copy(isBuffering = false) }
             }
         }
     }
@@ -628,23 +632,19 @@ private class VlcjInbuiltBackend(
 
     override fun setVolume(percent: Int) {
         val clamped = InbuiltPlayerHelpers.clampVolume(percent)
-        _state.update { it.copy(volume = clamped, isMuted = clamped == 0) }
-        runCtrl { mediaPlayer?.audio()?.setVolume(clamped) }
+        val shouldMute = clamped == 0
+        _state.update { it.copy(volume = clamped, isMuted = shouldMute) }
+        runCtrl {
+            val audio = mediaPlayer?.audio() ?: return@runCtrl
+            runCatching { audio.setMute(shouldMute) }
+            runCatching { audio.setVolume(clamped) }
+        }
     }
 
     override fun toggleMute() {
         val next = !_state.value.isMuted
         _state.update { it.copy(isMuted = next) }
         runCtrl { mediaPlayer?.audio()?.setMute(next) }
-    }
-
-    override fun setBrightness(percent: Int) {
-        val clamped = InbuiltPlayerHelpers.clampBrightness(percent)
-        _state.update { it.copy(brightnessPercent = clamped) }
-        runCtrl {
-            mediaPlayer?.video()?.setAdjustVideo(true)
-            mediaPlayer?.video()?.setBrightness(clamped / 100f)
-        }
     }
 
     override fun setSpeed(rate: Float) {
@@ -693,7 +693,14 @@ private class VlcjInbuiltBackend(
             hasNewFrame = false
             stagingBytes = ByteArray(0)
         }
+        uiCopyBytes = ByteArray(0)
         currentFrame = null
+        uiImages[0] = null
+        uiImages[1] = null
+        uiBitmaps[0] = null
+        uiBitmaps[1] = null
+        uiBitmapW = 0
+        uiBitmapH = 0
         // Release native VLC handles asynchronously on a daemon thread so closing never freezes the UI
         Thread({
             runCatching { mp?.controls()?.stop() }

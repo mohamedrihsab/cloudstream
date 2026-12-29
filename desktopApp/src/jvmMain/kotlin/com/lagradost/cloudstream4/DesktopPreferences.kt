@@ -44,6 +44,8 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
     val pauseTasteLearning: PreferenceData<Boolean> = store.getBoolean("desktop_pause_taste_learning", false)
     val incognitoSearch: PreferenceData<Boolean> = store.getBoolean("desktop_incognito_search", false)
     val privateMode: PreferenceData<Boolean> = store.getBoolean("desktop_private_mode", false)
+    val autoCheckUpdates: PreferenceData<Boolean> = store.getBoolean("desktop_auto_check_updates", true)
+    val skippedUpdateTag: PreferenceData<String> = store.getString("desktop_skipped_update_tag", "")
 
     val playerKindChanges: Flow<String> get() = playerKind.changes()
 
@@ -94,6 +96,7 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
             "desktop_incognito_search",
             "desktop_private_mode",
             "desktop_player_preload_next",
+            "desktop_auto_check_updates",
             "auto_update_plugins",
             "enable_nsfw_on_providers_key",
             "show_title_key",
@@ -114,6 +117,7 @@ class DesktopPreferences(private val store: PreferenceStore = defaultPreferenceS
             "desktop_custom_player_args",
             "desktop_player_default_speed",
             "desktop_default_provider",
+            "desktop_skipped_update_tag",
             "app_theme_key",
             "primary_color_key",
             "download_path_key",

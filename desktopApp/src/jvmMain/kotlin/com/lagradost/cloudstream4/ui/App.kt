@@ -144,8 +144,8 @@ fun CloudStreamDesktopApp(
     primaryColor: CloudStreamPrimaryColor,
     onThemeModeChange: (CloudStreamThemeMode) -> Unit,
     onPrimaryColorChange: (CloudStreamPrimaryColor) -> Unit,
-    isFullscreen: Boolean = false,
-    onToggleFullscreen: () -> Unit = {},
+    windowController: DesktopWindowController = remember { DesktopWindowController() },
+    onRegisterCloseHook: ((() -> Unit)?) -> Unit = {},
     initialTab: DesktopRoute.TopLevel = DesktopRoute.TopLevel.Home,
     onOpenSetup: () -> Unit = {},
 ) {
@@ -165,6 +165,7 @@ fun CloudStreamDesktopApp(
     var homeRefreshSignal by remember { mutableStateOf(0) }
     var showCommandPalette by remember { mutableStateOf(false) }
     var activePlayerSession by remember { mutableStateOf<com.lagradost.cloudstream4.player.InbuiltPlaybackSession?>(null) }
+    var availableUpdate by remember { mutableStateOf<com.lagradost.cloudstream4.data.DesktopUpdateInfo?>(null) }
 
     val reduceMotion = LocalReduceMotion.current
     val compactSidebar by desktopPrefs.compactSidebar.changes()
@@ -174,6 +175,20 @@ fun CloudStreamDesktopApp(
     val downloadTasks by downloadManager.tasks.collectAsState()
     val activeDownloadCount = remember(downloadTasks) {
         downloadTasks.count { it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Queued }
+    }
+
+    // Automatic GitHub release update check on startup
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (!desktopPrefs.autoCheckUpdates.get()) return@LaunchedEffect
+        val skipped = desktopPrefs.skippedUpdateTag.get().trim()
+        when (val result = com.lagradost.cloudstream4.data.DesktopAutoUpdater.checkForUpdates()) {
+            is com.lagradost.cloudstream4.data.UpdateCheckResult.UpdateAvailable -> {
+                if (!result.info.tagName.equals(skipped, ignoreCase = true)) {
+                    availableUpdate = result.info
+                }
+            }
+            else -> Unit
+        }
     }
 
     fun notify(message: String) {
@@ -246,6 +261,18 @@ fun CloudStreamDesktopApp(
                 showCommandPalette = false
             },
             onDismiss = { showCommandPalette = false },
+        )
+    }
+
+    availableUpdate?.let { update ->
+        DesktopUpdateDialog(
+            update = update,
+            onSkipVersion = { tag ->
+                desktopPrefs.skippedUpdateTag.set(tag)
+                notify("Skipped $tag")
+            },
+            onDismiss = { availableUpdate = null },
+            onNotify = ::notify,
         )
     }
 
@@ -346,6 +373,7 @@ fun CloudStreamDesktopApp(
                                     onPrimaryColorChange = onPrimaryColorChange,
                                     onSelectTab = ::selectTab,
                                     onOpenDetail = ::openDetail,
+                                    onLaunchInbuiltPlayer = { session -> activePlayerSession = session },
                                     onOpenSetup = onOpenSetup,
                                     onNotify = ::notify,
                                 )
@@ -363,8 +391,8 @@ fun CloudStreamDesktopApp(
             desktopPrefs = desktopPrefs,
             libraryStore = libraryStore,
             tasteStore = tasteStore,
-            isFullscreen = isFullscreen,
-            onToggleFullscreen = onToggleFullscreen,
+            windowController = windowController,
+            onRegisterCloseHook = onRegisterCloseHook,
             onOpenExternalFallback = { req ->
                 activePlayerSession = null
                 launchDesktopPlayerWithTracking(
@@ -414,6 +442,7 @@ private fun RenderTopLevelTab(
     onPrimaryColorChange: (CloudStreamPrimaryColor) -> Unit,
     onSelectTab: (DesktopRoute.TopLevel) -> Unit,
     onOpenDetail: (apiName: String, url: String, title: String, posterUrl: String?) -> Unit,
+    onLaunchInbuiltPlayer: (com.lagradost.cloudstream4.player.InbuiltPlaybackSession) -> Unit,
     onOpenSetup: () -> Unit,
     onNotify: (String) -> Unit,
 ) {
@@ -438,6 +467,7 @@ private fun RenderTopLevelTab(
             uiState = searchUiState,
             searchScope = scope,
             onOpenDetail = onOpenDetail,
+            onNotify = onNotify,
         )
         DesktopRoute.TopLevel.ForYou -> ForYouScreen(
             registry = registry,
@@ -447,6 +477,10 @@ private fun RenderTopLevelTab(
             desktopPrefs = desktopPrefs,
             uiState = forYouUiState,
             onOpenDetail = onOpenDetail,
+            onDiscoverCategory = { category ->
+                searchUiState.selectedCategory = category
+                onSelectTab(DesktopRoute.TopLevel.Search)
+            },
             onNotify = onNotify,
         )
         DesktopRoute.TopLevel.Library -> LibraryScreen(
@@ -464,6 +498,7 @@ private fun RenderTopLevelTab(
             streamStore = streamStore,
             downloadManager = downloadManager,
             desktopPrefs = desktopPrefs,
+            onLaunchInbuiltPlayer = onLaunchInbuiltPlayer,
             onNotify = onNotify,
         )
         DesktopRoute.TopLevel.Extensions -> ExtensionsScreen(

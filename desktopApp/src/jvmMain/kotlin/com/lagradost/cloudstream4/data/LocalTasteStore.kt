@@ -77,12 +77,25 @@ class LocalTasteStore(
     private val _snapshot = MutableStateFlow(DesktopStorage.readJson(file, TasteProfileSnapshot()))
     val snapshot: StateFlow<TasteProfileSnapshot> = _snapshot.asStateFlow()
 
-    private fun mutate(transform: (TasteProfileSnapshot) -> TasteProfileSnapshot) {
+    private fun mutate(
+        immediateDisk: Boolean = true,
+        transform: (TasteProfileSnapshot) -> TasteProfileSnapshot,
+    ) {
+        val next: TasteProfileSnapshot
         synchronized(lock) {
-            val next = transform(_snapshot.value)
+            next = transform(_snapshot.value)
             _snapshot.value = next
-            runCatching { DesktopStorage.writeJsonAtomic(file, next) }
         }
+        if (immediateDisk) {
+            runCatching { DesktopStorage.writeJsonAtomic(file, next, compact = true) }
+        } else {
+            DesktopStorage.writeJsonAsync(file, next, compact = true)
+        }
+    }
+
+    fun flush() {
+        val snap = synchronized(lock) { _snapshot.value }
+        runCatching { DesktopStorage.writeJsonAtomic(file, snap, compact = true) }
     }
 
     fun recordLoadMetadata(
@@ -159,7 +172,7 @@ class LocalTasteStore(
         } else {
             0.35 // launching playback indicates meaningful interest even before IPC position arrives
         }
-        mutate { current ->
+        mutate(immediateDisk = false) { current ->
             val existing = current.signals.firstOrNull { it.itemId == itemId }
             val updated = existing?.copy(
                 watchedSeconds = maxOf(existing.watchedSeconds, positionSeconds),
@@ -228,7 +241,8 @@ class LocalTasteStore(
 
     fun dismissCandidate(itemId: String) {
         mutate { current ->
-            current.copy(dismissedIds = (current.dismissedIds + itemId))
+            val next = (current.dismissedIds + itemId).toList().takeLast(500).toSet()
+            current.copy(dismissedIds = next)
         }
     }
 

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -66,26 +67,73 @@ fun StreamsScreen(
     streamStore: DirectStreamStore,
     downloadManager: DesktopDownloadManager,
     desktopPrefs: DesktopPreferences,
+    onLaunchInbuiltPlayer: ((com.lagradost.cloudstream4.player.InbuiltPlaybackSession) -> Unit)? = null,
     onNotify: (String) -> Unit,
 ) {
     val playlists by streamStore.playlists.collectAsState()
     var selectedPlaylistId by remember(playlists) { mutableStateOf(playlists.firstOrNull()?.id) }
     var selectedGroup by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by remember { mutableStateOf(com.lagradost.cloudstream4.providers.ContentCategory.All) }
     var channelQuery by remember { mutableStateOf("") }
     var showImportDialog by remember { mutableStateOf(false) }
     var showQuickPlayDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
 
+    val streamCategories = remember {
+        listOf(
+            com.lagradost.cloudstream4.providers.ContentCategory.All,
+            com.lagradost.cloudstream4.providers.ContentCategory.Live,
+            com.lagradost.cloudstream4.providers.ContentCategory.Sports,
+            com.lagradost.cloudstream4.providers.ContentCategory.Radio,
+            com.lagradost.cloudstream4.providers.ContentCategory.Music,
+            com.lagradost.cloudstream4.providers.ContentCategory.Movie,
+            com.lagradost.cloudstream4.providers.ContentCategory.Series,
+            com.lagradost.cloudstream4.providers.ContentCategory.Documentary,
+        )
+    }
     val activePlaylist = remember(playlists, selectedPlaylistId) {
         playlists.firstOrNull { it.id == selectedPlaylistId } ?: playlists.firstOrNull()
     }
     val groups = remember(activePlaylist) {
         activePlaylist?.channels?.map { it.group }?.distinct()?.sorted().orEmpty()
     }
-    val visibleChannels = remember(activePlaylist, selectedGroup, channelQuery) {
+    val categoryCounts = remember(activePlaylist, streamCategories) {
+        val chans = activePlaylist?.channels.orEmpty()
+        buildMap {
+            streamCategories.forEach { cat ->
+                val count = if (cat == com.lagradost.cloudstream4.providers.ContentCategory.All) {
+                    chans.size
+                } else {
+                    chans.count { ch ->
+                        val inferredType = if (cat == com.lagradost.cloudstream4.providers.ContentCategory.Live) {
+                            com.lagradost.cloudstream3.TvType.Live
+                        } else null
+                        com.lagradost.cloudstream4.providers.ContentFilters.matchesCategory(
+                            type = inferredType,
+                            title = ch.name,
+                            sectionHint = ch.group,
+                            category = cat,
+                        )
+                    }
+                }
+                if (cat == com.lagradost.cloudstream4.providers.ContentCategory.All || count > 0) {
+                    put(cat, count)
+                }
+            }
+        }
+    }
+    val visibleChannels = remember(activePlaylist, selectedGroup, selectedCategory, channelQuery) {
         activePlaylist?.channels.orEmpty().filter { ch ->
-            (selectedGroup == null || ch.group == selectedGroup) &&
+            val matchesCat = selectedCategory == com.lagradost.cloudstream4.providers.ContentCategory.All ||
+                com.lagradost.cloudstream4.providers.ContentFilters.matchesCategory(
+                    type = if (selectedCategory == com.lagradost.cloudstream4.providers.ContentCategory.Live) com.lagradost.cloudstream3.TvType.Live else null,
+                    title = ch.name,
+                    sectionHint = ch.group,
+                    category = selectedCategory,
+                )
+            matchesCat &&
+                (selectedGroup == null || ch.group == selectedGroup) &&
                 (channelQuery.isBlank() || ch.name.contains(channelQuery, ignoreCase = true) || ch.group.contains(channelQuery, ignoreCase = true))
         }
     }
@@ -191,6 +239,15 @@ fun StreamsScreen(
                 }
             }
 
+            Spacer(Modifier.height(10.dp))
+            ContentCategoryStrip(
+                categories = streamCategories,
+                selectedCategory = selectedCategory,
+                counts = categoryCounts,
+                showZeroCountItems = false,
+                onSelectCategory = { selectedCategory = it },
+            )
+
             if (groups.size > 1) {
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
@@ -204,7 +261,7 @@ fun StreamsScreen(
                             onClick = { selectedGroup = null },
                         )
                     }
-                    items(groups, key = { it }) { group ->
+                    itemsIndexed(groups, key = { idx, g -> "${idx}_$g" }) { _, group ->
                         WhiteFilterChip(
                             selected = selectedGroup == group,
                             label = group,
@@ -221,7 +278,7 @@ fun StreamsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                items(visibleChannels, key = { it.id }) { ch ->
+                itemsIndexed(visibleChannels, key = { idx, ch -> "${idx}_${ch.id}" }) { _, ch ->
                     val req = PlaybackRequest(url = ch.url, title = ch.name, headers = ch.headers)
                     StreamChannelRow(
                         channel = ch,
@@ -236,9 +293,39 @@ fun StreamsScreen(
                             onNotify("Queued download for ${ch.name}")
                         },
                         onPlay = {
-                            ExternalPlayerLauncher.launch(req, desktopPrefs)
-                                .onSuccess { onNotify(it) }
-                                .onFailure { onNotify("Playback error: ${it.message}") }
+                            if (desktopPrefs.isInbuiltPlayerPreferred() && onLaunchInbuiltPlayer != null) {
+                                val link = com.lagradost.cloudstream3.utils.ExtractorLink(
+                                    source = ch.group.ifBlank { "Direct Stream" },
+                                    name = ch.name,
+                                    url = ch.url,
+                                    referer = ch.headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value.orEmpty(),
+                                    quality = com.lagradost.cloudstream3.utils.Qualities.Unknown.value,
+                                    headers = ch.headers,
+                                    type = if (ch.url.contains(".m3u8", ignoreCase = true)) {
+                                        com.lagradost.cloudstream3.utils.ExtractorLinkType.M3U8
+                                    } else {
+                                        com.lagradost.cloudstream3.utils.ExtractorLinkType.VIDEO
+                                    },
+                                )
+                                onLaunchInbuiltPlayer(
+                                    com.lagradost.cloudstream4.player.InbuiltPlaybackSession(
+                                        title = ch.name,
+                                        subtitle = ch.group.takeIf { it.isNotBlank() },
+                                        itemId = "stream::${ch.id}",
+                                        detailUrl = ch.url,
+                                        apiName = "Direct Stream",
+                                        typeName = "Live",
+                                        language = "",
+                                        posterUrl = ch.logoUrl,
+                                        links = listOf(link),
+                                        initialLinkIndex = 0,
+                                    ),
+                                )
+                            } else {
+                                ExternalPlayerLauncher.launch(req, desktopPrefs)
+                                    .onSuccess { onNotify(it) }
+                                    .onFailure { onNotify("Playback error: ${it.message}") }
+                            }
                         },
                     )
                 }
@@ -251,9 +338,38 @@ fun StreamsScreen(
             initialTitle = "Direct Stream",
             onDismiss = { showQuickPlayDialog = false },
             onPlay = { req ->
-                ExternalPlayerLauncher.launch(req, desktopPrefs)
-                    .onSuccess { onNotify(it) }
-                    .onFailure { onNotify("Playback error: ${it.message}") }
+                if (desktopPrefs.isInbuiltPlayerPreferred() && onLaunchInbuiltPlayer != null) {
+                    val link = com.lagradost.cloudstream3.utils.ExtractorLink(
+                        source = "Direct Stream",
+                        name = req.title.ifBlank { "Direct Stream" },
+                        url = req.url,
+                        referer = req.referer.orEmpty(),
+                        quality = com.lagradost.cloudstream3.utils.Qualities.Unknown.value,
+                        headers = req.headers,
+                        type = if (req.url.contains(".m3u8", ignoreCase = true)) {
+                            com.lagradost.cloudstream3.utils.ExtractorLinkType.M3U8
+                        } else {
+                            com.lagradost.cloudstream3.utils.ExtractorLinkType.VIDEO
+                        },
+                    )
+                    onLaunchInbuiltPlayer(
+                        com.lagradost.cloudstream4.player.InbuiltPlaybackSession(
+                            title = req.title.ifBlank { "Direct Stream" },
+                            itemId = "stream::${req.url.hashCode()}",
+                            detailUrl = req.url,
+                            apiName = "Direct Stream",
+                            typeName = "Video",
+                            language = "",
+                            posterUrl = null,
+                            links = listOf(link),
+                            initialLinkIndex = 0,
+                        ),
+                    )
+                } else {
+                    ExternalPlayerLauncher.launch(req, desktopPrefs)
+                        .onSuccess { onNotify(it) }
+                        .onFailure { onNotify("Playback error: ${it.message}") }
+                }
             },
             onDownload = { title, url, headers ->
                 downloadManager.enqueue(title, url, headers)

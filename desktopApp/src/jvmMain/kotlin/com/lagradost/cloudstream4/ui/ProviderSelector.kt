@@ -199,8 +199,20 @@ fun ProviderPickerDialog(
             .map { it.key }
     }
     val availableTypes = remember(providers) {
-        listOf(TvType.Movie, TvType.TvSeries, TvType.Anime, TvType.AsianDrama, TvType.Documentary, TvType.Live, TvType.NSFW)
-            .filter { type -> providers.any { type in it.api.supportedTypes } }
+        listOf(
+            TvType.Movie,
+            TvType.TvSeries,
+            TvType.Anime,
+            TvType.AsianDrama,
+            TvType.Cartoon,
+            TvType.Documentary,
+            TvType.Live,
+            TvType.Music,
+            TvType.Audio,
+            TvType.Podcast,
+            TvType.Torrent,
+            TvType.NSFW,
+        ).filter { type -> providers.any { type in it.api.supportedTypes } }
     }
 
     val filteredProviders = remember(providers, filterQuery, selectedLang, selectedType) {

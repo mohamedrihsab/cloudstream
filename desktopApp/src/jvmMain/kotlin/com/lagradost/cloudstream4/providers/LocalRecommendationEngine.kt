@@ -55,6 +55,7 @@ data class ScoredRecommendation(
     val relevanceScore: Double,
     val reasons: List<String>,
     val seedTitle: String? = null,
+    val sectionHint: String? = null,
 )
 
 data class RecommendationSection(
@@ -271,7 +272,11 @@ object LocalRecommendationEngine {
         nsfwEnabled: Boolean,
         maxProvidersToQuery: Int = 6,
     ): RecommendationFeed = withContext(Dispatchers.IO) {
-        val visibleProviders = ContentFilters.filterVisibleProviders(providers, nsfwEnabled)
+        val visibleProviders = if (nsfwEnabled) {
+            ContentFilters.filterVisibleProviders(providers, true)
+        } else {
+            providers.filterNot { it.isNsfw || isAdultLabel(it.name) }
+        }
         val profile = buildTasteProfile(taste, library)
 
         val candidates = harvestLocalCandidates(
@@ -305,7 +310,7 @@ object LocalRecommendationEngine {
             .asSequence()
             .filter { it.id !in taste.dismissedIds }
             .filter { it.id !in watchedOrSavedIds && it.title.lowercase() !in watchedTitles }
-            .filter { nsfwEnabled || it.type != TvType.NSFW }
+            .filter { nsfwEnabled || !isNsfwCandidate(it) }
             .distinctBy { it.apiName + "::" + it.url }
             .map { cand -> scoreSingleCandidate(cand, profile, taste) }
             .sortedByDescending { it.relevanceScore }
@@ -465,6 +470,7 @@ object LocalRecommendationEngine {
             relevanceScore = score,
             reasons = reasons.distinct().take(3),
             seedTitle = cand.seedTitle,
+            sectionHint = cand.sectionHint,
         )
     }
 
@@ -482,7 +488,7 @@ object LocalRecommendationEngine {
         taste.cachedRelated.forEach { rel ->
             val parsedType = runCatching { TvType.valueOf(rel.type) }.getOrNull()
             if (nsfwEnabled || parsedType != TvType.NSFW) {
-                collected += RawCandidate(
+                val cand = RawCandidate(
                     id = rel.id,
                     title = rel.title,
                     url = rel.url,
@@ -493,6 +499,9 @@ object LocalRecommendationEngine {
                     language = rel.language.ifBlank { providerLangMap[rel.apiName].orEmpty() },
                     seedTitle = rel.seedTitle,
                 )
+                if (nsfwEnabled || !isNsfwCandidate(cand)) {
+                    collected += cand
+                }
             }
         }
 
@@ -724,4 +733,19 @@ object LocalRecommendationEngine {
 
     private fun extractYearFromTitle(title: String): Int? =
         Regex("\\b(19\\d{2}|20\\d{2})\\b").find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+    private val adultLabelRegex = Regex(
+        """(?:\bnsfw\b|\bxxx\b|\bporn(?:hub|o)?\b|\bhentai\b|\berotic(?:a)?\b|\bjav\b|\badult\b|\b18\+\b|\bonlyfans\b|\bsex\s*scenes?\b|\bsoftcore\b|\buncensored\s+18\b)""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun isAdultLabel(text: String?): Boolean =
+        !text.isNullOrBlank() && adultLabelRegex.containsMatchIn(text)
+
+    internal fun isNsfwCandidate(cand: RawCandidate): Boolean =
+        cand.type == TvType.NSFW ||
+            isAdultLabel(cand.apiName) ||
+            isAdultLabel(cand.sectionHint) ||
+            isAdultLabel(cand.title)
 }
+

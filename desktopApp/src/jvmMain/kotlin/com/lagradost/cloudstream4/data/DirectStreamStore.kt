@@ -18,11 +18,12 @@ class DirectStreamStore(
     val playlists: StateFlow<List<M3uPlaylist>> = _playlists.asStateFlow()
 
     private fun mutate(transform: (List<M3uPlaylist>) -> List<M3uPlaylist>) {
+        val next: List<M3uPlaylist>
         synchronized(lock) {
-            val next = transform(_playlists.value)
+            next = transform(_playlists.value)
             _playlists.value = next
-            runCatching { DesktopStorage.writeJsonAtomic(file, next) }
         }
+        DesktopStorage.writeJsonAsync(file, next, compact = true)
     }
 
     suspend fun importFromUrl(name: String, url: String): Result<M3uPlaylist> = withContext(Dispatchers.IO) {
