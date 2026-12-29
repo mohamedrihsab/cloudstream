@@ -218,17 +218,17 @@ fun main() {
 
             fun exitFullscreenIfActive() {
                 if (!isFullscreenState) return
-                val gd = window.graphicsConfiguration?.device
-                    ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
                 isFullscreenState = false
                 windowController.isFullscreen = false
-                runCatching {
-                    if (gd.fullScreenWindow === window) {
-                        gd.fullScreenWindow = null
-                    }
+                windowState.placement = if (prevPlacement == WindowPlacement.Fullscreen) {
+                    WindowPlacement.Floating
+                } else {
+                    prevPlacement
                 }
-                windowState.placement = prevPlacement
-                window.toFront()
+                runCatching {
+                    window.toFront()
+                    window.requestFocus()
+                }
             }
 
             fun exitMiniModeIfActive() {
@@ -290,8 +290,6 @@ fun main() {
                 if (isMiniModeState) {
                     exitMiniModeIfActive()
                 }
-                val gd = window.graphicsConfiguration?.device
-                    ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
                 if (!isFullscreenState) {
                     prevPlacement = if (windowState.placement == WindowPlacement.Fullscreen) {
                         WindowPlacement.Floating
@@ -302,12 +300,9 @@ fun main() {
                     windowController.isFullscreen = true
                     windowState.placement = WindowPlacement.Fullscreen
                     runCatching {
-                        if (gd.isFullScreenSupported) {
-                            gd.fullScreenWindow = window
-                        }
+                        window.toFront()
+                        window.requestFocus()
                     }
-                    window.toFront()
-                    window.requestFocus()
                 } else {
                     exitFullscreenIfActive()
                 }

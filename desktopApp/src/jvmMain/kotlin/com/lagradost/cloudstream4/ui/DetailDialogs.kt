@@ -479,8 +479,8 @@ fun launchDesktopPlayerWithTracking(
     language: String,
     posterUrl: String?,
     onNotify: (String) -> Unit,
-) {
-    ExternalPlayerLauncher.launch(
+): Result<String> {
+    return ExternalPlayerLauncher.launch(
         request = request,
         prefs = desktopPrefs,
         onProgress = { update ->

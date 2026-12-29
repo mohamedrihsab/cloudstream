@@ -203,7 +203,8 @@ fun SearchScreen(
     val focusRequester = remember { FocusRequester() }
     val scrollScope = rememberCoroutineScope()
     var showPickerDialog by remember { mutableStateOf(false) }
-    var incognito by remember { mutableStateOf(desktopPrefs.incognitoSearch.get()) }
+    val incognito by desktopPrefs.incognitoSearch.changes()
+        .collectAsState(initial = desktopPrefs.incognitoSearch.get())
 
     val posterSize = desktopPrefs.gridPosterSizeDp.get().coerceIn(120, 240).dp
     val showTitle = settings.ui.posterShowTitle.get()
@@ -366,7 +367,7 @@ fun SearchScreen(
                 WhiteFilterChip(
                     selected = incognito,
                     label = if (incognito) "Incognito" else "Save History",
-                    onClick = { incognito = !incognito },
+                    onClick = { desktopPrefs.incognitoSearch.set(!incognito) },
                 )
                 SearchViewModeToggle(
                     grouped = uiState.groupByProvider,

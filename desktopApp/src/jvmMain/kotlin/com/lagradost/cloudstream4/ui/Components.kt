@@ -24,6 +24,8 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -633,6 +635,7 @@ fun StatusPill(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PageHeader(
     title: String,
@@ -640,12 +643,13 @@ fun PageHeader(
     modifier: Modifier = Modifier,
     actions: @Composable () -> Unit = {},
 ) {
-    Row(
+    FlowRow(
         modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space4, Alignment.Start),
+        verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f, fill = true).widthIn(min = 220.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineMedium,
@@ -661,10 +665,10 @@ fun PageHeader(
                 )
             }
         }
-        Spacer(Modifier.width(DesktopTokens.Space4))
-        Row(
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space2),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             actions()
         }

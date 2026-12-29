@@ -137,21 +137,28 @@ fun ForYouScreen(
         LocalRecommendationEngine.buildTasteProfile(tasteSnapshot, librarySnapshot)
     }
 
-    LaunchedEffect(uiState.refreshCount, allProviders.size) {
-        if (uiState.feedState is LoadState.Idle || uiState.refreshCount > 0) {
-            uiState.feedState = LoadState.Loading
-            val res = runCatching {
-                LocalRecommendationEngine.generateRecommendations(
-                    providers = allProviders,
-                    taste = tasteSnapshot,
-                    library = librarySnapshot,
-                    nsfwEnabled = false,
-                )
-            }
-            uiState.feedState = res.fold(
-                onSuccess = { LoadState.Success(it) },
-                onFailure = { LoadState.Error(it.message ?: "Failed to analyze local recommendations") },
+    LaunchedEffect(uiState.refreshCount, allProviders.isNotEmpty()) {
+        val shouldLoad = (uiState.feedState is LoadState.Idle || uiState.refreshCount > 0) &&
+            (allProviders.isNotEmpty() || uiState.refreshCount > 0)
+        if (!shouldLoad) return@LaunchedEffect
+        uiState.feedState = LoadState.Loading
+        try {
+            val feed = LocalRecommendationEngine.generateRecommendations(
+                providers = allProviders,
+                taste = tasteSnapshot,
+                library = librarySnapshot,
+                nsfwEnabled = false,
+                forceRefresh = uiState.refreshCount > 0,
             )
+            uiState.feedState = LoadState.Success(feed)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            // Never surface normal composition cancellation ("coroutine scope left the composition") as an error
+            if (uiState.feedState is LoadState.Loading) {
+                uiState.feedState = LoadState.Idle
+            }
+            throw ce
+        } catch (t: Throwable) {
+            uiState.feedState = LoadState.Error(t.message ?: "Failed to analyze local recommendations")
         }
     }
 
