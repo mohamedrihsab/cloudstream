@@ -111,7 +111,7 @@ fun ForYouScreen(
         LocalRecommendationEngine.buildTasteProfile(tasteSnapshot, librarySnapshot)
     }
 
-    LaunchedEffect(uiState.refreshCount, nsfwEnabled, allProviders.size) {
+    LaunchedEffect(uiState.refreshCount, allProviders.size) {
         if (uiState.feedState is LoadState.Idle || uiState.refreshCount > 0) {
             uiState.feedState = LoadState.Loading
             val res = runCatching {
@@ -119,7 +119,7 @@ fun ForYouScreen(
                     providers = allProviders,
                     taste = tasteSnapshot,
                     library = librarySnapshot,
-                    nsfwEnabled = nsfwEnabled,
+                    nsfwEnabled = false,
                 )
             }
             uiState.feedState = res.fold(

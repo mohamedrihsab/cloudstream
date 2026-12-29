@@ -303,29 +303,49 @@ private class VlcjInbuiltBackend(
         private set
 
     private val released = AtomicBoolean(false)
+    private val controlExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "cloudstream-vlc-ctrl").apply { isDaemon = true }
+    }
+
+    @Volatile
     private var factory: MediaPlayerFactory? = null
+
+    @Volatile
     private var mediaPlayer: EmbeddedMediaPlayer? = null
 
+    private val frameLock = Any()
     private var frameWidth = 0
     private var frameHeight = 0
-    private var pixelBytes = ByteArray(0)
-    private var skiaBitmap: Bitmap? = null
+    private var stagingBytes = ByteArray(0)
+    private var hasNewFrame = false
+    private var lastEmitNs = 0L
+
+    // Double-buffered UI-thread-owned Bitmaps (never closed while Compose holds a reference; constant RAM)
+    private val uiBitmaps = arrayOfNulls<Bitmap>(2)
+    private val uiImages = arrayOfNulls<ImageBitmap>(2)
+    private var uiBufferIdx = 0
+    private var uiBitmapW = 0
+    private var uiBitmapH = 0
+    private var uiCopyBytes = ByteArray(0)
 
     private val bufferFormatCallback = object : BufferFormatCallback {
         override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat {
-            val w = sourceWidth.coerceAtLeast(2)
-            val h = sourceHeight.coerceAtLeast(2)
-            synchronized(this@VlcjInbuiltBackend) {
+            // Cap video frame buffer to 1280x720 max (aspect-preserving) to keep RAM flat & prevent 4K crashes
+            val maxW = 1280
+            val maxH = 720
+            val sw = sourceWidth.coerceAtLeast(2)
+            val sh = sourceHeight.coerceAtLeast(2)
+            val scale = minOf(1.0, maxW.toDouble() / sw, maxH.toDouble() / sh)
+            val w = ((sw * scale).toInt() and 1.inv()).coerceAtLeast(2)
+            val h = ((sh * scale).toInt() and 1.inv()).coerceAtLeast(2)
+            synchronized(frameLock) {
                 frameWidth = w
                 frameHeight = h
                 val needed = w * h * 4
-                if (pixelBytes.size != needed) {
-                    pixelBytes = ByteArray(needed)
+                if (stagingBytes.size != needed) {
+                    stagingBytes = ByteArray(needed)
                 }
-                skiaBitmap?.close()
-                skiaBitmap = Bitmap().apply {
-                    allocPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))
-                }
+                hasNewFrame = false
             }
             return RV32BufferFormat(w, h)
         }
@@ -336,17 +356,73 @@ private class VlcjInbuiltBackend(
     private val renderCallback = RenderCallback { _, nativeBuffers, bufferFormat ->
         if (released.get() || nativeBuffers.isEmpty()) return@RenderCallback
         val buf = nativeBuffers[0] ?: return@RenderCallback
-        synchronized(this@VlcjInbuiltBackend) {
-            val bmp = skiaBitmap ?: return@RenderCallback
+        val nowNs = System.nanoTime()
+        // Throttle UI frame notifications to ~30 FPS to drastically reduce RAM & CPU pressure
+        if (nowNs - lastEmitNs < 30_000_000L) return@RenderCallback
+        synchronized(frameLock) {
+            if (released.get()) return@RenderCallback
             val needed = bufferFormat.width * bufferFormat.height * 4
-            if (pixelBytes.size != needed) return@RenderCallback
+            if (stagingBytes.size != needed || needed <= 0) return@RenderCallback
             buf.rewind()
-            val toCopy = minOf(buf.remaining(), pixelBytes.size)
-            buf.get(pixelBytes, 0, toCopy)
-            bmp.installPixels(pixelBytes)
-            currentFrame = bmp.asComposeImageBitmap()
+            val toCopy = minOf(buf.remaining(), stagingBytes.size)
+            buf.get(stagingBytes, 0, toCopy)
+            frameWidth = bufferFormat.width
+            frameHeight = bufferFormat.height
+            hasNewFrame = true
         }
+        lastEmitNs = nowNs
         _frameTick.update { it + 1L }
+    }
+
+    /**
+     * Copies the latest decoded BGRA frame into double-buffered UI-thread-owned Skia Bitmaps without
+     * ever closing a Bitmap that Compose may still be drawing. Zero native crashes and flat RAM.
+     */
+    fun getUiSafeFrame(): ImageBitmap? {
+        if (released.get()) return currentFrame
+        val w: Int
+        val h: Int
+        synchronized(frameLock) {
+            if (!hasNewFrame || frameWidth <= 0 || frameHeight <= 0) return currentFrame
+            w = frameWidth
+            h = frameHeight
+            val needed = w * h * 4
+            if (stagingBytes.size != needed) return currentFrame
+            if (uiCopyBytes.size != needed) {
+                uiCopyBytes = ByteArray(needed)
+            }
+            System.arraycopy(stagingBytes, 0, uiCopyBytes, 0, needed)
+            hasNewFrame = false
+        }
+        if (uiBitmapW != w || uiBitmapH != h || uiBitmaps[0] == null || uiBitmaps[1] == null) {
+            val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+            for (i in 0..1) {
+                val b = Bitmap().apply { allocPixels(info) }
+                uiBitmaps[i] = b
+                uiImages[i] = b.asComposeImageBitmap()
+            }
+            uiBitmapW = w
+            uiBitmapH = h
+            uiBufferIdx = 0
+        }
+        val idx = uiBufferIdx
+        val bmp = uiBitmaps[idx] ?: return currentFrame
+        bmp.installPixels(uiCopyBytes)
+        val img = uiImages[idx]
+        uiBufferIdx = (idx + 1) and 1
+        currentFrame = img
+        return img
+    }
+
+    private fun runCtrl(block: () -> Unit) {
+        if (released.get()) return
+        runCatching {
+            controlExecutor.execute {
+                if (!released.get()) {
+                    runCatching(block)
+                }
+            }
+        }
     }
 
     override fun open(
@@ -358,21 +434,6 @@ private class VlcjInbuiltBackend(
         preloadSeconds: Int,
     ) {
         if (released.get()) return
-        ensurePlayerInitialized(preloadSeconds)
-        val player = mediaPlayer ?: return
-
-        val options = buildList {
-            add(":network-caching=${(preloadSeconds.coerceIn(5, 60) * 1000)}")
-            add(":http-reconnect")
-            val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-            if (!ua.isNullOrBlank()) add(":http-user-agent=$ua")
-            val ref = referer?.takeIf { it.isNotBlank() }
-                ?: headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
-            if (!ref.isNullOrBlank()) add(":http-referrer=$ref")
-            if (startPositionSeconds > 0L) add(":start-time=$startPositionSeconds")
-            if (!subtitlePath.isNullOrBlank()) add(":sub-file=$subtitlePath")
-        }.toTypedArray()
-
         _state.update {
             it.copy(
                 isReady = false,
@@ -382,21 +443,52 @@ private class VlcjInbuiltBackend(
                 finished = false,
             )
         }
-        player.media().play(url, *options)
-        applyInitialSettings(player)
+        runCtrl {
+            ensurePlayerInitialized(preloadSeconds)
+            val player = mediaPlayer ?: return@runCtrl
+
+            val cacheMs = preloadSeconds.coerceIn(4, 15) * 1000
+            val defaultUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+                ?.takeIf { it.isNotBlank() } ?: defaultUa
+            val ref = referer?.takeIf { it.isNotBlank() }
+                ?: headers.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+
+            val options = buildList {
+                add(":network-caching=$cacheMs")
+                add(":http-reconnect")
+                add(":http-continuous")
+                add(":http-user-agent=$ua")
+                if (!ref.isNullOrBlank()) add(":http-referrer=$ref")
+                if (startPositionSeconds > 0L) add(":start-time=$startPositionSeconds")
+                if (!subtitlePath.isNullOrBlank()) add(":sub-file=$subtitlePath")
+            }.toTypedArray()
+
+            val started = runCatching { player.media().play(url, *options) }.getOrDefault(false)
+            if (!started) {
+                _state.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        errorMessage = "Could not start this stream in the inbuilt player. Try switching source or opening in an external player.",
+                    )
+                }
+                return@runCtrl
+            }
+            applyInitialSettings(player)
+        }
     }
 
     private fun ensurePlayerInitialized(preloadSeconds: Int) {
         if (mediaPlayer != null) return
-        val cacheMs = preloadSeconds.coerceIn(5, 60) * 1000
+        val cacheMs = preloadSeconds.coerceIn(4, 15) * 1000
         val f = runCatching {
             MediaPlayerFactory(
                 "--no-video-title-show",
                 "--network-caching=$cacheMs",
                 "--live-caching=$cacheMs",
-                "--file-caching=2000",
-                "--avcodec-threads=0",
-                "--avcodec-fast",
+                "--file-caching=1500",
+                "--avcodec-threads=4",
                 "--avcodec-hw=none",
                 "--http-reconnect",
                 "--clock-jitter=0",
@@ -414,8 +506,9 @@ private class VlcjInbuiltBackend(
         p.videoSurface().set(surface)
         p.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
             override fun playing(mediaPlayer: MediaPlayer) {
-                _state.update { it.copy(isReady = true, isPlaying = true, isBuffering = false, finished = false) }
-                refreshTracks(mediaPlayer)
+                _state.update { it.copy(isReady = true, isPlaying = true, isBuffering = false, finished = false, errorMessage = null) }
+                // NEVER call libvlc APIs directly on the native event callback thread (causes deadlocks/crashes)
+                runCtrl { refreshTracks(mediaPlayer) }
             }
 
             override fun paused(mediaPlayer: MediaPlayer) {
@@ -440,11 +533,11 @@ private class VlcjInbuiltBackend(
             }
 
             override fun elementaryStreamAdded(mediaPlayer: MediaPlayer, type: uk.co.caprica.vlcj.media.TrackType?, id: Int) {
-                refreshTracks(mediaPlayer)
+                runCtrl { refreshTracks(mediaPlayer) }
             }
 
             override fun elementaryStreamSelected(mediaPlayer: MediaPlayer, type: uk.co.caprica.vlcj.media.TrackType?, id: Int) {
-                refreshTracks(mediaPlayer)
+                runCtrl { refreshTracks(mediaPlayer) }
             }
 
             override fun finished(mediaPlayer: MediaPlayer) {
@@ -476,6 +569,7 @@ private class VlcjInbuiltBackend(
     }
 
     private fun refreshTracks(player: MediaPlayer) {
+        if (released.get()) return
         val currentAid = runCatching { player.audio().track() }.getOrDefault(-1)
         val audio = runCatching {
             player.audio().trackDescriptions().map { desc ->
@@ -501,8 +595,8 @@ private class VlcjInbuiltBackend(
         _state.update { it.copy(audioTracks = audio, subtitleTracks = subs) }
     }
 
-    override fun playPause() {
-        val player = mediaPlayer ?: return
+    override fun playPause() = runCtrl {
+        val player = mediaPlayer ?: return@runCtrl
         if (player.status().isPlaying) {
             player.controls().pause()
         } else {
@@ -510,15 +604,21 @@ private class VlcjInbuiltBackend(
         }
     }
 
-    override fun setPaused(paused: Boolean) {
+    override fun setPaused(paused: Boolean) = runCtrl {
         mediaPlayer?.controls()?.setPause(paused)
     }
 
     override fun seekTo(seconds: Long) {
-        val player = mediaPlayer ?: return
-        val clamped = seconds.coerceAtLeast(0L)
-        player.controls().setTime(clamped * 1000L)
-        _state.update { it.copy(positionSeconds = clamped) }
+        val dur = _state.value.durationSeconds
+        val clamped = if (dur > 0L) seconds.coerceIn(0L, dur) else seconds.coerceAtLeast(0L)
+        _state.update { it.copy(positionSeconds = clamped, isBuffering = true) }
+        runCtrl {
+            val player = mediaPlayer ?: return@runCtrl
+            val seekable = runCatching { player.status().isSeekable }.getOrDefault(true)
+            if (seekable) {
+                runCatching { player.controls().setTime(clamped * 1000L) }
+            }
+        }
     }
 
     override fun seekBy(deltaSeconds: Long) {
@@ -528,50 +628,50 @@ private class VlcjInbuiltBackend(
 
     override fun setVolume(percent: Int) {
         val clamped = InbuiltPlayerHelpers.clampVolume(percent)
-        mediaPlayer?.audio()?.setVolume(clamped)
         _state.update { it.copy(volume = clamped, isMuted = clamped == 0) }
+        runCtrl { mediaPlayer?.audio()?.setVolume(clamped) }
     }
 
     override fun toggleMute() {
         val next = !_state.value.isMuted
-        mediaPlayer?.audio()?.setMute(next)
         _state.update { it.copy(isMuted = next) }
+        runCtrl { mediaPlayer?.audio()?.setMute(next) }
     }
 
     override fun setBrightness(percent: Int) {
         val clamped = InbuiltPlayerHelpers.clampBrightness(percent)
-        runCatching {
+        _state.update { it.copy(brightnessPercent = clamped) }
+        runCtrl {
             mediaPlayer?.video()?.setAdjustVideo(true)
             mediaPlayer?.video()?.setBrightness(clamped / 100f)
         }
-        _state.update { it.copy(brightnessPercent = clamped) }
     }
 
     override fun setSpeed(rate: Float) {
         val clamped = InbuiltPlayerHelpers.clampSpeed(rate)
-        mediaPlayer?.controls()?.setRate(clamped)
         _state.update { it.copy(speed = clamped) }
+        runCtrl { mediaPlayer?.controls()?.setRate(clamped) }
     }
 
     override fun setAspectMode(mode: PlayerAspectMode) {
-        runCatching { mediaPlayer?.video()?.setAspectRatio(mode.ratioString) }
         _state.update { it.copy(aspectMode = mode) }
+        runCtrl { mediaPlayer?.video()?.setAspectRatio(mode.ratioString) }
     }
 
-    override fun selectAudioTrack(id: Int) {
-        val player = mediaPlayer ?: return
+    override fun selectAudioTrack(id: Int) = runCtrl {
+        val player = mediaPlayer ?: return@runCtrl
         player.audio().setTrack(id)
         refreshTracks(player)
     }
 
-    override fun selectSubtitleTrack(id: Int) {
-        val player = mediaPlayer ?: return
+    override fun selectSubtitleTrack(id: Int) = runCtrl {
+        val player = mediaPlayer ?: return@runCtrl
         player.subpictures().setTrack(id)
         refreshTracks(player)
     }
 
-    override fun addExternalSubtitle(path: String) {
-        val player = mediaPlayer ?: return
+    override fun addExternalSubtitle(path: String) = runCtrl {
+        val player = mediaPlayer ?: return@runCtrl
         runCatching {
             if (path.startsWith("http://", ignoreCase = true) || path.startsWith("https://", ignoreCase = true)) {
                 player.subpictures().setSubTitleUri(path)
@@ -584,15 +684,28 @@ private class VlcjInbuiltBackend(
 
     override fun release() {
         if (!released.compareAndSet(false, true)) return
-        runCatching { mediaPlayer?.controls()?.stop() }
-        runCatching { mediaPlayer?.release() }
-        runCatching { factory?.release() }
-        synchronized(this) {
-            skiaBitmap?.close()
-            skiaBitmap = null
-            currentFrame = null
-        }
+        val mp = mediaPlayer
+        val fac = factory
         mediaPlayer = null
         factory = null
+        controlExecutor.shutdownNow()
+        synchronized(frameLock) {
+            hasNewFrame = false
+            stagingBytes = ByteArray(0)
+        }
+        currentFrame = null
+        // Release native VLC handles asynchronously on a daemon thread so closing never freezes the UI
+        Thread({
+            runCatching { mp?.controls()?.stop() }
+            runCatching { mp?.release() }
+            runCatching { fac?.release() }
+        }, "cloudstream-vlc-release").apply {
+            isDaemon = true
+            start()
+        }
     }
 }
+
+fun InbuiltPlayerBackend.pollUiSafeFrame(): ImageBitmap? =
+    if (this is VlcjInbuiltBackend) getUiSafeFrame() else currentFrame
+

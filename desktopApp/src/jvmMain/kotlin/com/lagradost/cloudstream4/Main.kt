@@ -145,6 +145,9 @@ fun main() {
             val reduceMotion by desktopPrefs.reduceMotion.changes()
                 .collectAsState(initial = desktopPrefs.reduceMotion.get())
 
+            var isFullscreenState by remember { mutableStateOf(false) }
+            var prevPlacement by remember { mutableStateOf(windowState.placement) }
+
             CloudStreamTheme(mode = themeMode, primaryColor = primaryColor) {
                 com.lagradost.cloudstream4.ui.DesktopThemeEnhancer(mode = themeMode) {
                     CompositionLocalProvider(
@@ -183,12 +186,34 @@ fun main() {
                                 primaryColor = primaryColor,
                                 onThemeModeChange = { themeMode = it },
                                 onPrimaryColorChange = { primaryColor = it },
-                                isFullscreen = windowState.placement == WindowPlacement.Fullscreen,
+                                isFullscreen = isFullscreenState,
                                 onToggleFullscreen = {
-                                    windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen) {
-                                        WindowPlacement.Floating
+                                    val gd = window.graphicsConfiguration?.device
+                                        ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
+                                    if (!isFullscreenState) {
+                                        prevPlacement = if (windowState.placement == WindowPlacement.Fullscreen) {
+                                            WindowPlacement.Floating
+                                        } else {
+                                            windowState.placement
+                                        }
+                                        isFullscreenState = true
+                                        windowState.placement = WindowPlacement.Fullscreen
+                                        runCatching {
+                                            if (gd.isFullScreenSupported) {
+                                                gd.fullScreenWindow = window
+                                            }
+                                        }
+                                        window.toFront()
+                                        window.requestFocus()
                                     } else {
-                                        WindowPlacement.Fullscreen
+                                        isFullscreenState = false
+                                        runCatching {
+                                            if (gd.fullScreenWindow === window) {
+                                                gd.fullScreenWindow = null
+                                            }
+                                        }
+                                        windowState.placement = prevPlacement
+                                        window.toFront()
                                     }
                                 },
                                 initialTab = launchTab,

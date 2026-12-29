@@ -103,6 +103,7 @@ import com.lagradost.cloudstream4.player.InbuiltPlayerState
 import com.lagradost.cloudstream4.player.PlaybackRequest
 import com.lagradost.cloudstream4.player.PlayerAspectMode
 import com.lagradost.cloudstream4.player.PlayerTrack
+import com.lagradost.cloudstream4.player.pollUiSafeFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -419,8 +420,8 @@ fun InbuiltPlayerScreen(
                 }
             },
     ) {
-        // Video frame canvas
-        val frame = remember(frameTick) { backend.currentFrame }
+        // Video frame canvas (UI-thread-safe snapshot copy, zero native close race)
+        val frame = remember(frameTick) { backend.pollUiSafeFrame() }
         if (frame != null) {
             Image(
                 bitmap = frame,

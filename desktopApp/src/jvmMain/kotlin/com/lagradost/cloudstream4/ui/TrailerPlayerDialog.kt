@@ -59,6 +59,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.ic_open_in_new
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_pause
 import com.lagradost.cloudstream4.desktop.generated.resources.ic_play
 import com.lagradost.cloudstream4.player.InbuiltPlayerFactory
+import com.lagradost.cloudstream4.player.pollUiSafeFrame
 import org.jetbrains.compose.resources.painterResource
 
 /**
@@ -167,7 +168,7 @@ fun TrailerPlayerDialog(
                         .clickable { if (state.nativeAvailable) backend.playPause() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    val frame = remember(frameTick) { backend.currentFrame }
+                    val frame = remember(frameTick) { backend.pollUiSafeFrame() }
                     if (frame != null) {
                         Image(
                             bitmap = frame,
