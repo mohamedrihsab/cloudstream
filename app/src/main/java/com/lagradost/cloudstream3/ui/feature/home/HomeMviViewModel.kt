@@ -112,7 +112,7 @@ class HomeMviViewModel(
                 val active = _state.value.activeProviderName
                 if (active.isNotBlank()) loadProvider(active) else loadInitialProvider()
             }
-            HomeEvent.RefreshForYou -> loadForYou()
+            HomeEvent.RefreshForYou -> loadForYou(forceRefresh = true)
             is HomeEvent.OpenDetail -> {
                 _effects.trySend(
                     HomeEffect.NavigateToDetail(
@@ -283,12 +283,14 @@ class HomeMviViewModel(
         }
     }
 
-    private fun loadForYou() {
+    private fun loadForYou(forceRefresh: Boolean = false) {
         forYouJob?.cancel()
         forYouJob = viewModelScope.launch {
             _state.update { it.copy(forYouLoading = true) }
             val feed = withContext(Dispatchers.IO) {
-                runCatching { AndroidRecommendationEngine.generateFeed(appContext) }.getOrNull()
+                runCatching {
+                    AndroidRecommendationEngine.generateFeed(appContext, forceRefresh = forceRefresh)
+                }.getOrNull()
             }
             _state.update { current ->
                 val (hero, rows) = if (feed != null) {

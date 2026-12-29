@@ -28,7 +28,10 @@ import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
@@ -329,7 +332,7 @@ object AndroidRecommendationEngine {
         scored: List<RecommendationCandidate>,
         profile: ComputedTasteProfile,
     ): ImmutableList<RecommendationSection> {
-        val topPicks = diversifyTopPicks(scored, limit = 20)
+        val topPicks = diversifyTopPicks(scored, limit = 30)
         return buildList {
             if (topPicks.isNotEmpty()) {
                 add(
@@ -356,7 +359,7 @@ object AndroidRecommendationEngine {
                 )
             }
 
-            profile.topGenres.take(2).forEach { topGenre ->
+            profile.topGenres.take(3).forEach { topGenre ->
                 val genreItems = scored
                     .filter { cand -> cand.genres.any { it.equals(topGenre.label, ignoreCase = true) } }
                     .sortedByDescending { it.matchScore }
@@ -376,9 +379,9 @@ object AndroidRecommendationEngine {
                 .groupBy { it.apiName }
                 .entries
                 .sortedByDescending { it.value.size }
-                .take(2)
+                .take(6)
             for ((provName, list) in byProvider) {
-                if (list.size >= 3 && size < 6) {
+                if (list.size >= 2 && size < 12) {
                     add(
                         RecommendationSection(
                             key = "provider_${provName.lowercase(Locale.ROOT)}",
@@ -391,7 +394,28 @@ object AndroidRecommendationEngine {
         }.toImmutableList()
     }
 
-    suspend fun generateFeed(context: Context): RecommendationFeed = withContext(Dispatchers.IO) {
+    private data class CacheEntry(
+        val key: String,
+        val timestampMs: Long,
+        val feed: RecommendationFeed,
+    )
+
+    private const val CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val MAX_PROVIDERS_TO_SAMPLE = 16
+    private const val MAX_CONCURRENT_PROVIDERS = 6
+
+    @Volatile
+    private var lastCache: CacheEntry? = null
+
+    fun clearCache() {
+        lastCache = null
+    }
+
+    suspend fun generateFeed(
+        context: Context,
+        forceRefresh: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
+    ): RecommendationFeed = withContext(Dispatchers.IO) {
         val tasteStore = AndroidTasteStore.getInstance(context)
         val taste = tasteStore.snapshot.value
 
@@ -408,22 +432,51 @@ object AndroidRecommendationEngine {
                 .orEmpty()
         }.getOrDefault(emptyList())
 
-        val profile = buildTasteProfile(taste, bookmarks, searchQueries)
-
-        val visibleApis: List<MainAPI> = runCatching {
+        val preferredApis: List<MainAPI> = runCatching {
             context.filterProviderByPreferredMedia(hasHomePageIsRequired = true)
-        }.getOrDefault(apis.toList())
+        }.getOrDefault(emptyList())
             .filterNot { isNsfwProvider(it) }
-            .take(6)
+
+        val fallbackApis: List<MainAPI> = if (preferredApis.size < 6) {
+            runCatching {
+                apis.withLock { apis.filter { it.hasMainPage } }
+            }.getOrDefault(emptyList())
+                .filterNot { isNsfwProvider(it) }
+        } else {
+            emptyList()
+        }
+
+        val visibleApis: List<MainAPI> = (preferredApis + fallbackApis)
+            .distinctBy { it.name }
+            .take(MAX_PROVIDERS_TO_SAMPLE)
+
+        val cacheKey = buildString {
+            append(currentAccount).append('|')
+            append(visibleApis.joinToString(",") { it.name }.hashCode()).append('|')
+            append(bookmarks.size).append('|')
+            append(searchQueries.size).append('|')
+            append(taste.totalPlayEvents).append('|')
+            append(taste.dismissedIds.size).append('|')
+            append(taste.mutedGenres.hashCode())
+        }
+        if (!forceRefresh) {
+            val cached = lastCache
+            if (cached != null && cached.key == cacheKey && (nowMs - cached.timestampMs) in 0L..CACHE_TTL_MS) {
+                return@withContext cached.feed
+            }
+        }
+
+        val profile = buildTasteProfile(taste, bookmarks, searchQueries, nowMs = nowMs)
 
         val alreadySeenUrls = bookmarks.mapTo(hashSetOf()) { it.url }
 
+        val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
         val fetchedLists = supervisorScope {
             visibleApis.map { provider ->
                 async(Dispatchers.IO) {
-                    fetchProviderCandidates(provider)
+                    semaphore.withPermit { fetchProviderCandidates(provider) }
                 }
-            }.flatMap { it.await() }
+            }.awaitAll().flatten()
         }
 
         val candidatesById = LinkedHashMap<String, CandidateSeed>()
@@ -475,12 +528,16 @@ object AndroidRecommendationEngine {
             }
         }
 
-        buildFeedFromSeeds(
+        val feed = buildFeedFromSeeds(
             taste = taste,
             profile = profile,
             seeds = candidatesById.values.toList(),
             usedProviderCount = visibleApis.size,
         )
+        if (feed.allCandidates.isNotEmpty() || visibleApis.isEmpty()) {
+            lastCache = CacheEntry(cacheKey, nowMs, feed)
+        }
+        feed
     }
 
     private data class FetchedTriple(
@@ -491,22 +548,27 @@ object AndroidRecommendationEngine {
 
     private suspend fun fetchProviderCandidates(provider: MainAPI): List<FetchedTriple> {
         if (!provider.hasMainPage || isNsfwProvider(provider)) return emptyList()
-        val entry = provider.mainPage.firstOrNull() ?: return emptyList()
-        return try {
-            val resp = withTimeoutOrNull(4500L) {
-                provider.getMainPage(1, MainPageRequest(entry.name, entry.data, entry.horizontalImages))
-            }
-            resp?.items.orEmpty()
-                .filterNot { isNsfwText(it.name, emptyList()) }
-                .take(3)
-                .map { page ->
-                    FetchedTriple(provider, page.name, page.list.take(18))
+        val entries = provider.mainPage.take(2)
+        if (entries.isEmpty()) return emptyList()
+        val collected = mutableListOf<FetchedTriple>()
+        for (entry in entries) {
+            try {
+                val resp = withTimeoutOrNull(4500L) {
+                    provider.getMainPage(1, MainPageRequest(entry.name, entry.data, entry.horizontalImages))
                 }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            emptyList()
+                resp?.items.orEmpty()
+                    .filterNot { isNsfwText(it.name, emptyList()) }
+                    .take(5)
+                    .forEach { page ->
+                        collected += FetchedTriple(provider, page.name, page.list.take(18))
+                    }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Skip failing tab/provider cleanly
+            }
         }
+        return collected
     }
 
     data class CandidateSeed(
@@ -629,7 +691,7 @@ object AndroidRecommendationEngine {
         val picked = mutableListOf<RecommendationCandidate>()
         val providerCounts = mutableMapOf<String, Int>()
         while (sorted.isNotEmpty() && picked.size < limit) {
-            val idx = sorted.indexOfFirst { (providerCounts[it.apiName] ?: 0) < 4 }
+            val idx = sorted.indexOfFirst { (providerCounts[it.apiName] ?: 0) < 3 }
                 .takeIf { it >= 0 } ?: 0
             val next = sorted.removeAt(idx)
             picked += next

@@ -228,4 +228,50 @@ class AndroidRecommendationTest {
         assertEquals("1 local signal", formatIcuPattern(pattern, mapOf("count" to 1)))
         assertEquals("12 local signals", formatIcuPattern(pattern, mapOf("count" to 12)))
     }
+
+    @Test
+    fun recommendationEngineSurfacesUpToSixProviderHighlightRails() {
+        val dir = createTempDirectory("cs-android-multisrc").toFile()
+        try {
+            val store = AndroidTasteStore(File(dir, "taste_profile.json"))
+            val profile = AndroidRecommendationEngine.buildTasteProfile(
+                taste = store.snapshot.value,
+                bookmarks = emptyList(),
+                searchHistory = emptyList(),
+            )
+            val seeds = (1..6).flatMap { provIdx ->
+                (1..2).map { itemIdx ->
+                    AndroidRecommendationEngine.CandidateSeed(
+                        itemId = "p${provIdx}_i${itemIdx}",
+                        title = "Movie $provIdx-$itemIdx",
+                        url = "https://example.com/p$provIdx/$itemIdx",
+                        apiName = "Provider$provIdx",
+                        type = "Movie",
+                        posterUrl = null,
+                        year = 2024,
+                        score = 7.5 + (provIdx * 0.1),
+                        language = "en",
+                        genres = listOf("Drama"),
+                        actors = emptyList(),
+                        sourceTitle = null,
+                        searchResponse = null,
+                    )
+                }
+            }
+            val feed = AndroidRecommendationEngine.buildFeedFromSeeds(
+                taste = store.snapshot.value,
+                profile = profile,
+                seeds = seeds,
+                usedProviderCount = 6,
+            )
+            val providerRails = feed.sections.filter {
+                it.kind is com.lagradost.cloudstream3.recommendations.RecommendationSectionKind.ProviderHighlights
+            }
+            assertEquals(6, providerRails.size)
+            val topPicksProviders = feed.sections.first().items.map { it.apiName }.toSet()
+            assertEquals(6, topPicksProviders.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
