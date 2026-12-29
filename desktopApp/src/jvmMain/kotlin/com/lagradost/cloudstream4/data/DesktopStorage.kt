@@ -73,7 +73,9 @@ object DesktopStorage {
             if (parent != null && !parent.exists()) {
                 parent.mkdirs()
             }
-            val unique = "${file.name}.${Thread.currentThread().threadId()}.${tempCounter.incrementAndGet()}.tmp"
+            @Suppress("DEPRECATION")
+            val tid = Thread.currentThread().id
+            val unique = "${file.name}.$tid.${tempCounter.incrementAndGet()}.tmp"
             val temp = File(parent, unique)
             try {
                 temp.writeText(encoded, Charsets.UTF_8)
