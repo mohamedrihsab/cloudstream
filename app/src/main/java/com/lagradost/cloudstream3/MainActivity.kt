@@ -1306,10 +1306,20 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                 padTop = false
             )
 
+            if (!isLayout(TV or EMULATOR)) {
+                navView.isVisible = false
+                navRailView.isVisible = false
+                navHostFragment.isVisible = false
+            }
+
             composeView.apply {
                 setContent {
-                    CloudStreamThemeAppSettings {
-                        MainActivityScreen.Content()
+                    if (isLayout(TV or EMULATOR)) {
+                        CloudStreamThemeAppSettings {
+                            MainActivityScreen.Content()
+                        }
+                    } else {
+                        com.lagradost.cloudstream3.ui.navigation.CloudStreamPhoneApp()
                     }
                 }
             }
@@ -1697,7 +1707,22 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                 }
             }
 
-            if (navDestination.matchDestination(R.id.navigation_home)) {
+            if (!isLayout(TV or EMULATOR)) {
+                val isShellDest = navDestination.id in setOf(
+                    R.id.navigation_home,
+                    R.id.navigation_search,
+                    R.id.navigation_library,
+                    R.id.navigation_downloads,
+                    R.id.navigation_settings,
+                )
+                binding?.apply {
+                    navView.isVisible = false
+                    navRailView.isVisible = false
+                    this.navHostFragment.isVisible = !isShellDest
+                    this.composeView.isVisible = isShellDest
+                }
+                detachBackPressedCallback("MainActivity")
+            } else if (navDestination.matchDestination(R.id.navigation_home)) {
                 attachBackPressedCallback("MainActivity") {
                     showConfirmExitDialog(settingsManager)
                 }

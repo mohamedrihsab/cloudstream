@@ -293,6 +293,9 @@ dependencies {
 
     implementation(libs.bundles.compose)
     implementation(libs.activity.compose)
+    implementation(libs.navigation.compose)
+    implementation(libs.kyant.backdrop)
+    implementation(libs.kyant.shapes)
     implementation(libs.kotlinx.io.core) // Logcat parser
 
     // Subtitle styling
