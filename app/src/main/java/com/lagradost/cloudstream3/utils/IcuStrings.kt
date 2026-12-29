@@ -6,7 +6,7 @@ import android.os.Build
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 
 /**
  * Formats an ICU MessageFormat string resource (`{count, plural, ...}`) on API 24+,
@@ -17,7 +17,7 @@ fun Context.formatIcuString(@StringRes resId: Int, vararg args: Pair<String, Any
     return formatIcuPattern(template, args.toMap())
 }
 
-internal fun formatIcuPattern(template: String, args: Map<String, Any>): String {
+fun formatIcuPattern(template: String, args: Map<String, Any>): String {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         return runCatching {
             MessageFormat.format(template, args)
@@ -44,9 +44,9 @@ private fun fallbackFormatIcu(template: String, args: Map<String, Any>): String 
 
 @Composable
 fun icuStringResource(@StringRes id: Int, vararg args: Pair<String, Any>): String {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val argList = args.toList()
-    return remember(context, id, argList) {
-        context.formatIcuString(id, *args)
+    return remember(resources, id, argList) {
+        formatIcuPattern(resources.getString(id), argList.toMap())
     }
 }

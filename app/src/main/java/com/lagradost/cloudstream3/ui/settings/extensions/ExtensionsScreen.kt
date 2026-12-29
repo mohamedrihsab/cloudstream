@@ -109,7 +109,6 @@ import com.lagradost.cloudstream3.ui.settings.extensions.RepoAdapter.Companion.S
 import com.lagradost.cloudstream3.utils.SubtitleHelper.fromTagToLanguageName
 import com.lagradost.cloudstream3.utils.SubtitleHelper.getNameNextToFlagEmoji
 import com.lagradost.cloudstream3.utils.UIHelper.navigate
-import com.lagradost.cloudstream3.utils.formatIcuString
 import com.lagradost.cloudstream4.compose.ActionDialog
 import com.lagradost.cloudstream4.compose.BlackButton
 import com.lagradost.cloudstream4.compose.BlackTextField
@@ -1423,7 +1422,7 @@ object ExtensionsScreen : Screen {
         var bulkStatus by remember { mutableStateOf<String?>(null) }
         var bulkErrors by remember { mutableStateOf<List<String>>(emptyList()) }
         val scope = rememberCoroutineScope()
-        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val resources = androidx.compose.ui.platform.LocalResources.current
 
         AlertDialog(
             containerColor = MaterialTheme.colorScheme.background,
@@ -1440,13 +1439,16 @@ object ExtensionsScreen : Screen {
                             if (bulkImporting) return@WhiteButton
                             val parsed = BulkRepoImportParser.parse(bulkUrls)
                             if (parsed.validUrls.isEmpty()) {
-                                bulkStatus = ctx.getString(R.string.bulk_import_empty_error)
+                                bulkStatus = resources.getString(R.string.bulk_import_empty_error)
                                 bulkErrors = parsed.invalidEntries.take(5)
                                 return@WhiteButton
                             }
                             bulkImporting = true
                             bulkErrors = emptyList()
-                            bulkStatus = ctx.formatIcuString(R.string.bulk_import_progress, "count" to parsed.validUrls.size)
+                            bulkStatus = com.lagradost.cloudstream3.utils.formatIcuPattern(
+                                resources.getString(R.string.bulk_import_progress),
+                                mapOf("count" to parsed.validUrls.size),
+                            )
                             scope.launch {
                                 val existingUrls = AndroidRepositoryManager.getRepositories()
                                     .mapTo(hashSetOf()) { it.url.trim().lowercase() }
@@ -1455,9 +1457,9 @@ object ExtensionsScreen : Screen {
                                 var failed = 0
                                 val failures = mutableListOf<String>()
                                 if (parsed.invalidEntries.isNotEmpty()) {
-                                    failures += ctx.formatIcuString(
-                                        R.string.bulk_import_invalid_count,
-                                        "count" to parsed.invalidEntries.size,
+                                    failures += com.lagradost.cloudstream3.utils.formatIcuPattern(
+                                        resources.getString(R.string.bulk_import_invalid_count),
+                                        mapOf("count" to parsed.invalidEntries.size),
                                     )
                                 }
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1490,7 +1492,7 @@ object ExtensionsScreen : Screen {
                                 }
                                 bulkImporting = false
                                 onAction(com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init)
-                                val summary = ctx.getString(R.string.bulk_import_result, added, skipped, failed)
+                                val summary = resources.getString(R.string.bulk_import_result, added, skipped, failed)
                                 com.lagradost.cloudstream3.CommonActivity.showToast(
                                     summary,
                                     android.widget.Toast.LENGTH_LONG,
