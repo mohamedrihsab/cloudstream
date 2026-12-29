@@ -265,19 +265,62 @@ object LocalRecommendationEngine {
         val yearHint: Int? = null,
     )
 
+    private data class CacheEntry(
+        val key: String,
+        val timestampMs: Long,
+        val feed: RecommendationFeed,
+    )
+
+    private const val CACHE_TTL_MS = 5 * 60 * 1000L
+
+    @Volatile
+    private var lastCache: CacheEntry? = null
+
+    fun clearCache() {
+        lastCache = null
+    }
+
+    internal fun buildCacheKey(
+        providers: List<ProviderEntry>,
+        taste: TasteProfileSnapshot,
+        library: LibrarySnapshot,
+        nsfwEnabled: Boolean,
+    ): String = buildString {
+        append(nsfwEnabled).append('|')
+        append(providers.size).append('|')
+        append(providers.joinToString(",") { it.name }.hashCode()).append('|')
+        append(taste.signals.size).append('|')
+        append(taste.searchSignals.size).append('|')
+        append(taste.mutedGenres.hashCode()).append('|')
+        append(taste.mutedActors.hashCode()).append('|')
+        append(taste.dismissedIds.size).append('|')
+        append(library.items.size).append('|')
+        append(library.history.size)
+    }
+
     suspend fun generateRecommendations(
         providers: List<ProviderEntry>,
         taste: TasteProfileSnapshot,
         library: LibrarySnapshot,
         nsfwEnabled: Boolean,
-        maxProvidersToQuery: Int = 6,
+        maxProvidersToQuery: Int = 8,
+        forceRefresh: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
     ): RecommendationFeed = withContext(Dispatchers.IO) {
         val visibleProviders = if (nsfwEnabled) {
             ContentFilters.filterVisibleProviders(providers, true)
         } else {
             providers.filterNot { it.isNsfw || isAdultLabel(it.name) }
         }
-        val profile = buildTasteProfile(taste, library)
+        val cacheKey = buildCacheKey(visibleProviders, taste, library, nsfwEnabled)
+        if (!forceRefresh) {
+            val cached = lastCache
+            if (cached != null && cached.key == cacheKey && (nowMs - cached.timestampMs) in 0L..CACHE_TTL_MS) {
+                return@withContext cached.feed
+            }
+        }
+
+        val profile = buildTasteProfile(taste, library, nowMs)
 
         val candidates = harvestLocalCandidates(
             visibleProviders = visibleProviders,
@@ -287,13 +330,17 @@ object LocalRecommendationEngine {
             maxProviders = maxProvidersToQuery,
         )
 
-        scoreAndRank(
+        val feed = scoreAndRank(
             profile = profile,
             candidates = candidates,
             taste = taste,
             library = library,
             nsfwEnabled = nsfwEnabled,
         )
+        if (feed.topPicks.isNotEmpty() || visibleProviders.isEmpty()) {
+            lastCache = CacheEntry(cacheKey, nowMs, feed)
+        }
+        feed
     }
 
     internal fun scoreAndRank(
@@ -525,7 +572,7 @@ object LocalRecommendationEngine {
             .distinct()
             .take(5)
 
-        val semaphore = Semaphore(4)
+        val semaphore = Semaphore(6)
         val fetchedLists = prioritizedProviders.map { entry ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {
@@ -548,7 +595,7 @@ object LocalRecommendationEngine {
         try {
             val firstPage = entry.api.mainPage.firstOrNull()
             if (firstPage != null) {
-                val resp = withTimeoutOrNull(4_500L) {
+                val resp = withTimeoutOrNull(3_500L) {
                     entry.api.getMainPage(1, MainPageRequest(firstPage.name, firstPage.data, firstPage.horizontalImages))
                 }
                 resp?.items.orEmpty().forEach { section ->
@@ -559,8 +606,8 @@ object LocalRecommendationEngine {
                     }
                 }
             }
-            for (q in searchQueries.take(3)) {
-                val res = withTimeoutOrNull(4_000L) { entry.api.search(q, 1)?.items }
+            for (q in searchQueries.take(2)) {
+                val res = withTimeoutOrNull(2_800L) { entry.api.search(q, 1)?.items }
                 val hint = if (q in userSearchSet) "Search: $q" else q
                 res.orEmpty().take(12).forEach { item ->
                     if (ContentFilters.filterSearchItem(item, nsfwEnabled)) {

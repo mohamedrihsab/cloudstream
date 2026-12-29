@@ -173,6 +173,9 @@ fun InbuiltPlayerScreen(
     libraryStore: LibraryStore,
     tasteStore: LocalTasteStore?,
     windowController: DesktopWindowController,
+    isInAppPip: Boolean = false,
+    onToggleInAppPip: () -> Unit = {},
+    onExitInAppPip: () -> Unit = {},
     onRegisterCloseHook: ((() -> Unit)?) -> Unit = {},
     onOpenExternalFallback: (PlaybackRequest) -> Unit,
     onClose: () -> Unit,
@@ -207,6 +210,9 @@ fun InbuiltPlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var controlsLocked by remember { mutableStateOf(false) }
     var miniHovered by remember { mutableStateOf(false) }
+    var pipOffsetX by remember { mutableStateOf(0f) }
+    var pipOffsetY by remember { mutableStateOf(0f) }
+    var pipSizeTier by remember { mutableStateOf(1) } // 0 = compact, 1 = medium, 2 = large
     var activePanel by remember { mutableStateOf(PlayerSidePanel.None) }
     var quickSeekFeedback by remember { mutableStateOf<String?>(null) }
     var interactionTick by remember { mutableStateOf(0L) }
@@ -215,7 +221,7 @@ fun InbuiltPlayerScreen(
     }
     var preloadingNext by remember { mutableStateOf(false) }
 
-    val isMiniMode = windowController.isMiniMode
+    val isMiniMode = isInAppPip
     val isFullscreen = windowController.isFullscreen
     val isAlwaysOnTop = windowController.isAlwaysOnTop
     val currentLink = session.links.getOrNull(activeLinkIndex)
@@ -428,93 +434,122 @@ fun InbuiltPlayerScreen(
         PlayerAspectMode.Zoom -> ContentScale.Crop
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .focusRequester(focusRequester)
-            .focusable()
-            .onPointerEvent(PointerEventType.Enter) {
-                if (isMiniMode) miniHovered = true
-            }
-            .onPointerEvent(PointerEventType.Exit) {
-                if (isMiniMode) miniHovered = false
-            }
-            .onPointerEvent(PointerEventType.Move) {
-                if (isMiniMode) miniHovered = true else bumpInteraction()
-            }
-            .onPointerEvent(PointerEventType.Scroll) { event ->
-                if (!controlsLocked) {
-                    val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                    if (dy != 0f) {
-                        val delta = if (dy < 0f) 5 else -5
-                        backend.setVolume(state.volume + delta)
-                        bumpInteraction()
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val pipWidthDp = when (pipSizeTier) {
+            0 -> 320.dp
+            2 -> 560.dp
+            else -> 440.dp
+        }.coerceAtMost((maxWidth - 32.dp).coerceAtLeast(240.dp))
+        val pipHeightDp = (pipWidthDp * 9f / 16f)
+        val pipMarginDp = 20.dp
+        val maxDragX = with(density) { (maxWidth - pipWidthDp - pipMarginDp * 2).coerceAtLeast(0.dp).toPx() }
+        val maxDragY = with(density) { (maxHeight - pipHeightDp - pipMarginDp * 2).coerceAtLeast(0.dp).toPx() }
+
+        val containerModifier = if (isMiniMode) {
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(pipMarginDp)
+                .offset {
+                    IntOffset(
+                        pipOffsetX.coerceIn(-maxDragX, 0f).roundToInt(),
+                        pipOffsetY.coerceIn(-maxDragY, 0f).roundToInt(),
+                    )
+                }
+                .size(width = pipWidthDp, height = pipHeightDp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black)
+                .onPointerEvent(PointerEventType.Enter) { miniHovered = true }
+                .onPointerEvent(PointerEventType.Exit) { miniHovered = false }
+                .onPointerEvent(PointerEventType.Move) { miniHovered = true }
+        } else {
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .focusRequester(focusRequester)
+                .focusable()
+                .onPointerEvent(PointerEventType.Move) { bumpInteraction() }
+                .onPointerEvent(PointerEventType.Scroll) { event ->
+                    if (!controlsLocked) {
+                        val dy = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                        if (dy != 0f) {
+                            val delta = if (dy < 0f) 5 else -5
+                            backend.setVolume(state.volume + delta)
+                            bumpInteraction()
+                        }
                     }
                 }
-            }
-            .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                if (activePanel == PlayerSidePanel.Subtitles || activePanel == PlayerSidePanel.Audio) {
-                    if (keyEvent.key == Key.Escape) {
-                        activePanel = PlayerSidePanel.None
-                        return@onPreviewKeyEvent true
+                .onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (activePanel == PlayerSidePanel.Subtitles || activePanel == PlayerSidePanel.Audio) {
+                        if (keyEvent.key == Key.Escape) {
+                            activePanel = PlayerSidePanel.None
+                            return@onPreviewKeyEvent true
+                        }
+                        return@onPreviewKeyEvent false
                     }
-                    return@onPreviewKeyEvent false
+                    bumpInteraction()
+                    when (keyEvent.key) {
+                        Key.Spacebar, Key.K -> {
+                            if (!controlsLocked) backend.playPause()
+                            true
+                        }
+                        Key.DirectionLeft, Key.J -> {
+                            if (!controlsLocked) {
+                                backend.seekBy(-10L)
+                                quickSeekFeedback = "−10s"
+                            }
+                            true
+                        }
+                        Key.DirectionRight, Key.L -> {
+                            if (!controlsLocked) {
+                                backend.seekBy(10L)
+                                quickSeekFeedback = "+10s"
+                            }
+                            true
+                        }
+                        Key.DirectionUp -> {
+                            if (!controlsLocked) backend.setVolume(state.volume + 5)
+                            true
+                        }
+                        Key.DirectionDown -> {
+                            if (!controlsLocked) backend.setVolume(state.volume - 5)
+                            true
+                        }
+                        Key.M -> {
+                            if (!controlsLocked) backend.toggleMute()
+                            true
+                        }
+                        Key.P -> {
+                            onToggleInAppPip()
+                            true
+                        }
+                        Key.F, Key.F11 -> {
+                            windowController.toggleFullscreen()
+                            true
+                        }
+                        Key.Escape -> {
+                            when {
+                                activePanel != PlayerSidePanel.None -> activePanel = PlayerSidePanel.None
+                                isMiniMode -> onExitInAppPip()
+                                windowController.isFullscreen -> windowController.toggleFullscreen()
+                                else -> closePlayer()
+                            }
+                            true
+                        }
+                        else -> false
+                    }
                 }
-                bumpInteraction()
-                when (keyEvent.key) {
-                    Key.Spacebar, Key.K -> {
-                        if (!controlsLocked) backend.playPause()
-                        true
-                    }
-                    Key.DirectionLeft, Key.J -> {
-                        if (!controlsLocked) {
-                            backend.seekBy(-10L)
-                            quickSeekFeedback = "−10s"
-                        }
-                        true
-                    }
-                    Key.DirectionRight, Key.L -> {
-                        if (!controlsLocked) {
-                            backend.seekBy(10L)
-                            quickSeekFeedback = "+10s"
-                        }
-                        true
-                    }
-                    Key.DirectionUp -> {
-                        if (!controlsLocked) backend.setVolume(state.volume + 5)
-                        true
-                    }
-                    Key.DirectionDown -> {
-                        if (!controlsLocked) backend.setVolume(state.volume - 5)
-                        true
-                    }
-                    Key.M -> {
-                        if (!controlsLocked) backend.toggleMute()
-                        true
-                    }
-                    Key.P -> {
-                        windowController.toggleMiniMode()
-                        true
-                    }
-                    Key.F, Key.F11 -> {
-                        windowController.toggleFullscreen()
-                        true
-                    }
-                    Key.Escape -> {
-                        when {
-                            activePanel != PlayerSidePanel.None -> activePanel = PlayerSidePanel.None
-                            windowController.isMiniMode -> windowController.exitMiniMode()
-                            windowController.isFullscreen -> windowController.toggleFullscreen()
-                            else -> closePlayer()
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            },
-    ) {
+        }
+
+        Surface(
+            shape = if (isMiniMode) RoundedCornerShape(14.dp) else RoundedCornerShape(0.dp),
+            color = Color.Black,
+            shadowElevation = if (isMiniMode) 18.dp else 0.dp,
+            border = if (isMiniMode) BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null,
+            modifier = containerModifier,
+        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
         // Video frame canvas (UI-thread-safe double-buffered snapshot)
         val frame = remember(frameTick) { backend.pollUiSafeFrame() }
         if (frame != null) {
@@ -527,20 +562,25 @@ fun InbuiltPlayerScreen(
         }
 
         if (isMiniMode) {
-            // Dedicated compact On-Screen Mini (PiP) player overlay
+            // Dedicated compact in-app floating PiP overlay (browsing stays interactive underneath)
             MiniPipOverlay(
                 title = session.title,
                 state = state,
                 showControls = miniHovered || !state.isPlaying || state.isBuffering || state.errorMessage != null,
                 isAlwaysOnTop = isAlwaysOnTop,
-                onDragWindow = { dx, dy -> windowController.moveWindowBy(dx, dy) },
+                onDragWindow = { dx, dy ->
+                    pipOffsetX = (pipOffsetX + dx).coerceIn(-maxDragX, 0f)
+                    pipOffsetY = (pipOffsetY + dy).coerceIn(-maxDragY, 0f)
+                },
                 onPlayPause = { backend.playPause() },
                 onSeekBy = { delta ->
                     backend.seekBy(delta)
                     quickSeekFeedback = if (delta >= 0) "+${delta}s" else "−${abs(delta)}s"
                 },
-                onTogglePin = { windowController.toggleAlwaysOnTop() },
-                onExpand = { windowController.exitMiniMode() },
+                onTogglePin = {
+                    pipSizeTier = (pipSizeTier + 1) % 3
+                },
+                onExpand = onExitInAppPip,
                 onClose = ::closePlayer,
             )
         } else {
@@ -776,7 +816,7 @@ fun InbuiltPlayerScreen(
                         backend.setAspectMode(next)
                         onNotify("Aspect: ${next.label}")
                     },
-                    onToggleMiniMode = { windowController.toggleMiniMode() },
+                    onToggleMiniMode = onToggleInAppPip,
                     onTogglePin = {
                         windowController.toggleAlwaysOnTop()
                         onNotify(if (!isAlwaysOnTop) "Window pinned on top" else "Window unpinned")
@@ -863,6 +903,8 @@ fun InbuiltPlayerScreen(
                 },
             )
         }
+        }
+        }
     }
 }
 
@@ -925,10 +967,10 @@ private fun MiniPipOverlay(
                         modifier = Modifier.weight(1f),
                     )
                     PlayerIconButton(
-                        icon = Res.drawable.ic_pin,
-                        contentDescription = if (isAlwaysOnTop) "Unpin" else "Pin on top",
+                        icon = Res.drawable.ic_aspect_ratio,
+                        contentDescription = "Resize mini player",
                         onClick = onTogglePin,
-                        active = isAlwaysOnTop,
+                        active = false,
                         size = 28.dp,
                         iconSize = 15.dp,
                     )

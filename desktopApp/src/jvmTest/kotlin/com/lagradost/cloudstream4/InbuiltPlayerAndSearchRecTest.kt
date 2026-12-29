@@ -391,5 +391,40 @@ class InbuiltPlayerAndSearchRecTest {
             packedDst.toList(),
         )
     }
+
+    @Test
+    fun `LocalRecommendationEngine cache returns cached feed within TTL and bypasses on forceRefresh`() = kotlinx.coroutines.test.runTest {
+        com.lagradost.cloudstream4.providers.LocalRecommendationEngine.clearCache()
+        val emptyTaste = com.lagradost.cloudstream4.data.TasteProfileSnapshot()
+        val emptyLib = com.lagradost.cloudstream4.data.LibrarySnapshot()
+        val t0 = 1_000_000L
+        val first = com.lagradost.cloudstream4.providers.LocalRecommendationEngine.generateRecommendations(
+            providers = emptyList(),
+            taste = emptyTaste,
+            library = emptyLib,
+            nsfwEnabled = false,
+            forceRefresh = false,
+            nowMs = t0,
+        )
+        val cached = com.lagradost.cloudstream4.providers.LocalRecommendationEngine.generateRecommendations(
+            providers = emptyList(),
+            taste = emptyTaste,
+            library = emptyLib,
+            nsfwEnabled = false,
+            forceRefresh = false,
+            nowMs = t0 + 60_000L,
+        )
+        assertTrue(first === cached)
+
+        val refreshed = com.lagradost.cloudstream4.providers.LocalRecommendationEngine.generateRecommendations(
+            providers = emptyList(),
+            taste = emptyTaste,
+            library = emptyLib,
+            nsfwEnabled = false,
+            forceRefresh = true,
+            nowMs = t0 + 60_000L,
+        )
+        assertTrue(first !== refreshed)
+    }
 }
 

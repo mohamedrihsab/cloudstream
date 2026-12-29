@@ -148,6 +148,7 @@ fun ForYouScreen(
                 taste = tasteSnapshot,
                 library = librarySnapshot,
                 nsfwEnabled = false,
+                forceRefresh = uiState.refreshCount > 0,
             )
             uiState.feedState = LoadState.Success(feed)
         } catch (ce: kotlinx.coroutines.CancellationException) {

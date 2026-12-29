@@ -165,6 +165,7 @@ fun CloudStreamDesktopApp(
     var homeRefreshSignal by remember { mutableStateOf(0) }
     var showCommandPalette by remember { mutableStateOf(false) }
     var activePlayerSession by remember { mutableStateOf<com.lagradost.cloudstream4.player.InbuiltPlaybackSession?>(null) }
+    var playerInAppPip by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<com.lagradost.cloudstream4.data.DesktopUpdateInfo?>(null) }
 
     val reduceMotion = LocalReduceMotion.current
@@ -344,7 +345,10 @@ fun CloudStreamDesktopApp(
                                 desktopPrefs = desktopPrefs,
                                 onBack = { if (detailStack.isNotEmpty()) detailStack.removeAt(detailStack.lastIndex) },
                                 onOpenDetail = ::openDetail,
-                                onLaunchInbuiltPlayer = { session -> activePlayerSession = session },
+                                onLaunchInbuiltPlayer = { session ->
+                                    playerInAppPip = false
+                                    activePlayerSession = session
+                                },
                                 onNotify = ::notify,
                             )
                         }
@@ -373,7 +377,10 @@ fun CloudStreamDesktopApp(
                                     onPrimaryColorChange = onPrimaryColorChange,
                                     onSelectTab = ::selectTab,
                                     onOpenDetail = ::openDetail,
-                                    onLaunchInbuiltPlayer = { session -> activePlayerSession = session },
+                                    onLaunchInbuiltPlayer = { session ->
+                                        playerInAppPip = false
+                                        activePlayerSession = session
+                                    },
                                     onOpenSetup = onOpenSetup,
                                     onNotify = ::notify,
                                 )
@@ -392,6 +399,14 @@ fun CloudStreamDesktopApp(
             libraryStore = libraryStore,
             tasteStore = tasteStore,
             windowController = windowController,
+            isInAppPip = playerInAppPip,
+            onToggleInAppPip = {
+                if (!playerInAppPip && windowController.isFullscreen) {
+                    windowController.toggleFullscreen()
+                }
+                playerInAppPip = !playerInAppPip
+            },
+            onExitInAppPip = { playerInAppPip = false },
             onRegisterCloseHook = onRegisterCloseHook,
             onOpenExternalFallback = { req ->
                 val result = launchDesktopPlayerWithTracking(
@@ -411,10 +426,14 @@ fun CloudStreamDesktopApp(
                     onNotify = ::notify,
                 )
                 if (result.isSuccess) {
+                    playerInAppPip = false
                     activePlayerSession = null
                 }
             },
-            onClose = { activePlayerSession = null },
+            onClose = {
+                playerInAppPip = false
+                activePlayerSession = null
+            },
             onNotify = ::notify,
         )
     }
