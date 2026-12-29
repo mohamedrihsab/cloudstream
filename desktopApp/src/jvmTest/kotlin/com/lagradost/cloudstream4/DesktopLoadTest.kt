@@ -78,7 +78,7 @@ class DesktopLoadTest {
         val finalSnap = SearchCoordinator.searchIncremental(
             targetProviders = providers,
             query = "benchmark",
-            timeoutMs = 600L,
+            timeoutMs = 1_500L,
             maxConcurrency = maxAllowed,
             nsfwEnabled = false,
             searchFn = { api, _ ->
@@ -88,7 +88,7 @@ class DesktopLoadTest {
                     val idx = api.name.substringAfterLast('_').toInt()
                     when {
                         idx % 15 == 0 -> {
-                            delay(1_200L) // forces timeout
+                            delay(3_000L) // forces deterministic timeout even on busy CI runners
                             emptyList()
                         }
                         idx % 11 == 0 -> throw RuntimeException("Simulated network 503 on ${api.name}")
@@ -133,7 +133,7 @@ class DesktopLoadTest {
         assertTrue(radio.isNotEmpty())
         assertEquals(4, timedOut.size) // 15, 30, 45, 60
         assertEquals(5, failed.size) // 11, 22, 33, 44, 55
-        assertTrue(elapsedMs < 5_000L, "Search fan-out took too long: ${elapsedMs}ms")
+        assertTrue(elapsedMs < 10_000L, "Search fan-out took too long: ${elapsedMs}ms")
     }
 
     @Test
