@@ -21,12 +21,12 @@ object GithubReleases : GithubRepository {
     @Serializable
     private data class GithubRelease(
         @JsonProperty("tag_name") @SerialName("tag_name") val tagName: String, // Version code
-        @JsonProperty("body") @SerialName("body") val body: String, // Description
-        @JsonProperty("assets") @SerialName("assets") val assets: List<GithubAsset>,
-        @JsonProperty("target_commitish") @SerialName("target_commitish") val targetCommitish: String, // Branch
-        @JsonProperty("prerelease") @SerialName("prerelease") val prerelease: Boolean,
-        @JsonProperty("node_id") @SerialName("node_id") val nodeId: String,
-        @JsonProperty("created_at") @SerialName("created_at") val createdAt: String, // YYYY-MM-DDTHH:MM:SSZ
+        @JsonProperty("body") @SerialName("body") val body: String? = "", // Description
+        @JsonProperty("assets") @SerialName("assets") val assets: List<GithubAsset> = emptyList(),
+        @JsonProperty("target_commitish") @SerialName("target_commitish") val targetCommitish: String = "", // Branch
+        @JsonProperty("prerelease") @SerialName("prerelease") val prerelease: Boolean = false,
+        @JsonProperty("node_id") @SerialName("node_id") val nodeId: String = "",
+        @JsonProperty("created_at") @SerialName("created_at") val createdAt: String = "", // YYYY-MM-DDTHH:MM:SSZ
     )
 
     @Serializable
@@ -42,9 +42,9 @@ object GithubReleases : GithubRepository {
         @JsonProperty("object") @SerialName("object") val githubObject: GithubObject,
     )
 
-    const val APK_USERNAME = "recloudstream"
+    const val APK_USERNAME = "mohamedrihsab"
     const val APK_REPOSITORY = "cloudstream"
-    const val APK_PRERELEASE = "pre-release"
+    const val APK_PRERELEASE = "Android-v4-alpha"
     const val APK_CONTENT_TYPE = "application/vnd.android.package-archive"
 
     private val defaultHeaders = mapOf("Accept" to "application/vnd.github.v3+json")
@@ -55,10 +55,15 @@ object GithubReleases : GithubRepository {
         repository: String,
         tag: String,
     ): String {
-        return app.get(
+        val response = app.get(
             url = "https://api.github.com/repos/$userName/$repository/git/ref/tags/$tag",
             headers = defaultHeaders
-        ).parsed<GithubTag>().githubObject.sha
+        )
+        if (!response.isSuccessful) {
+            throw FileNotFoundException("Tag $tag not found (HTTP ${response.code})")
+        }
+        return response.parsedSafe<GithubTag>()?.githubObject?.sha
+            ?: throw FileNotFoundException("Invalid tag payload for $tag")
     }
 
     @Throws
@@ -80,10 +85,15 @@ object GithubReleases : GithubRepository {
             "https://api.github.com/repos/$userName/$repository/releases/latest"
         }
 
-        val latestRelease = app.get(
+        val response = app.get(
             url = latestReleaseUrl,
             headers = defaultHeaders
-        ).parsed<GithubRelease>()
+        )
+        if (!response.isSuccessful) {
+            throw FileNotFoundException("No release available (HTTP ${response.code})")
+        }
+        val latestRelease = response.parsedSafe<GithubRelease>()
+            ?: throw FileNotFoundException("Unexpected GitHub release response")
 
         // Find the first correct asset, given that we might have other binaries we release in the same version
         val foundAsset = latestRelease.assets.firstOrNull { asset ->
@@ -98,7 +108,7 @@ object GithubReleases : GithubRepository {
             digest = foundAsset.digest,
             downloadUrl = foundAsset.browserDownloadUrl,
             displayName = foundAsset.name.substringBeforeLast("."),
-            changeLog = latestRelease.body,
+            changeLog = latestRelease.body.orEmpty(),
             tagName = latestRelease.tagName,
             nodeId = latestRelease.nodeId
         )

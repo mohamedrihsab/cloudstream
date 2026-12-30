@@ -179,6 +179,7 @@ class CS3IPlayer : IPlayer {
 
     private var currentLink: ExtractorLink? = null
     private var currentDownloadedFile: ExtractorUri? = null
+    private var retriedAsHlsUrl: String? = null
     private var hasUsedFirstRender = false
 
     /** Loads the previews of the current link, once it plays */
@@ -1752,6 +1753,21 @@ class CS3IPlayer : IPlayer {
                         }
 
 
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                                && currentLink != null
+                                && retriedAsHlsUrl != currentLink?.url -> {
+                            val failingLink = currentLink!!
+                            retriedAsHlsUrl = failingLink.url
+                            Log.w(TAG, "Container unsupported (3003); retrying as HLS: ${failingLink.url}")
+                            releasePlayer(false)
+                            loadOnlinePlayer(
+                                context = context,
+                                link = failingLink,
+                                retry = true,
+                                forceMimeType = MimeTypes.APPLICATION_M3U8,
+                            )
+                        }
+
                         else -> {
                             event(ErrorEvent(error))
                         }
@@ -1982,13 +1998,25 @@ class CS3IPlayer : IPlayer {
 
     @SuppressLint("UnsafeOptInUsageError")
     @MainThread
-    private fun loadOnlinePlayer(context: Context, link: ExtractorLink, retry: Boolean = false) {
+    private fun loadOnlinePlayer(
+        context: Context,
+        link: ExtractorLink,
+        retry: Boolean = false,
+        forceMimeType: String? = null,
+    ) {
         Log.i(TAG, "loadOnlinePlayer $link")
+        if (!retry || currentLink?.url != link.url) {
+            retriedAsHlsUrl = null
+        }
         try {
             val mime = when (link.type) {
-                ExtractorLinkType.M3U8 -> MimeTypes.APPLICATION_M3U8
-                ExtractorLinkType.DASH -> MimeTypes.APPLICATION_MPD
-                ExtractorLinkType.VIDEO -> MimeTypes.VIDEO_MP4
+                ExtractorLinkType.M3U8 -> forceMimeType ?: MimeTypes.APPLICATION_M3U8
+                ExtractorLinkType.DASH -> forceMimeType ?: MimeTypes.APPLICATION_MPD
+                ExtractorLinkType.VIDEO -> forceMimeType ?: when {
+                    MediaMimeResolver.isLikelyHlsUrl(link.url) -> MimeTypes.APPLICATION_M3U8
+                    MediaMimeResolver.isLikelyDashUrl(link.url) -> MimeTypes.APPLICATION_MPD
+                    else -> MimeTypes.VIDEO_MP4
+                }
                 ExtractorLinkType.TORRENT, ExtractorLinkType.MAGNET -> {
                     // we check settings first, todo cleanup
                     val default = TvType.entries.toTypedArray()
@@ -2106,7 +2134,7 @@ class CS3IPlayer : IPlayer {
             // For DASH or HLS single streams (non-playlist), prefer the player's default
             // live position instead of starting at 0. Use TIME_UNSET to let ExoPlayer pick
             // the live/default position when no explicit start position was provided.
-            if (playbackPosition == 0L && (link.type == ExtractorLinkType.M3U8 || link.type == ExtractorLinkType.DASH)) {
+            if (playbackPosition == 0L && (mime == MimeTypes.APPLICATION_M3U8 || mime == MimeTypes.APPLICATION_MPD)) {
                 playbackPosition = TIME_UNSET
             }
 

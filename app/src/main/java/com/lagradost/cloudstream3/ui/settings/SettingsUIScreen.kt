@@ -1,20 +1,37 @@
 package com.lagradost.cloudstream3.ui.settings
 
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.integerArrayResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream3.CommonActivity.activity
 import com.lagradost.cloudstream3.DubStatus
@@ -36,6 +53,9 @@ import com.lagradost.cloudstream4.theme.modeToTheme
 import com.lagradost.cloudstream4.theme.perfToColor
 import com.lagradost.cloudstream4.theme.perfToMode
 import com.mihon.presentation.settings.Preference
+import com.lagradost.cloudstream3.ui.theme.LiquidGlassCard
+import com.lagradost.cloudstream3.ui.theme.liquidPressScale
+import com.lagradost.cloudstream3.ui.theme.rememberReducedMotion
 import com.mihon.presentation.settings.SearchableSettings
 import kotlinx.collections.immutable.mutate
 import kotlinx.collections.immutable.persistentListOf
@@ -83,6 +103,23 @@ object SettingsUIScreen : SearchableSettings {
             Preference.PreferenceGroup(
                 title = stringResource(R.string.pref_category_looks),
                 preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.CustomPreference(
+                        title = stringResource(R.string.quick_theme_title),
+                        content = {
+                            QuickThemePreviewStrip(
+                                currentThemeKey = settings.ui.theme.get(),
+                                currentPrimaryKey = settings.ui.primaryColor.get(),
+                                onSelectTheme = { key ->
+                                    settings.ui.theme.set(key)
+                                    safe { (activity as? MainActivity)?.syncThemeChrome() }
+                                },
+                                onSelectPrimary = { key ->
+                                    settings.ui.primaryColor.set(key)
+                                    safe { (activity as? MainActivity)?.syncThemeChrome() }
+                                },
+                            )
+                        },
+                    ),
                     Preference.PreferenceItem.ListPreference(
                         preference = settings.ui.primaryColor,
                         icon = painterResource(R.drawable.colors_24px),
@@ -100,9 +137,9 @@ object SettingsUIScreen : SearchableSettings {
                             RoundColor(color.color)
                         },
                         onValueChanged = { newValue ->
-                            settings.ui.primaryColor.set(newValue) // We need to set before we recreate
+                            settings.ui.primaryColor.set(newValue)
                             safe {
-                                activity?.recreate()
+                                (activity as? MainActivity)?.syncThemeChrome()
                             }
                             return@ListPreference false
                         }),
@@ -125,9 +162,9 @@ object SettingsUIScreen : SearchableSettings {
                             RoundColor(theme.background)
                         },
                         onValueChanged = { newValue ->
-                            settings.ui.theme.set(newValue) // We need to set before we recreate
+                            settings.ui.theme.set(newValue)
                             safe {
-                                activity?.recreate()
+                                (activity as? MainActivity)?.syncThemeChrome()
                             }
                             return@ListPreference false
                         }),
@@ -299,5 +336,239 @@ object SettingsUIScreen : SearchableSettings {
                 )
             )
         )
+    }
+
+    @Composable
+    private fun QuickThemePreviewStrip(
+        currentThemeKey: String,
+        currentPrimaryKey: String,
+        onSelectTheme: (String) -> Unit,
+        onSelectPrimary: (String) -> Unit,
+    ) {
+        val themeValues = stringArrayResource(R.array.themes_names_values)
+        val themeLabels = stringArrayResource(R.array.themes_names)
+        val themeOptions = themeValues.zip(themeLabels).filter { (key, _) ->
+            when (key) {
+                "Monet" -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                "System" -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                else -> true
+            }
+        }
+
+        val accentValues = stringArrayResource(R.array.themes_overlay_names_values)
+        val accentLabels = stringArrayResource(R.array.themes_overlay_names)
+        val curatedAccentKeys = listOf(
+            "Normal", "Blue", "CoolBlue", "Green", "GreenApple",
+            "Purple", "Lavender", "Red", "Party", "Orange", "DandelionYellow", "Monet",
+        )
+        val accentLookup = accentValues.zip(accentLabels).toMap()
+        val accentOptions = curatedAccentKeys.mapNotNull { key ->
+            if (key == "Monet" && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@mapNotNull null
+            accentLookup[key]?.let { label -> key to label }
+        }
+        val activePrimary = perfToColor(currentPrimaryKey)
+        val reducedMotion = rememberReducedMotion()
+
+        LiquidGlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(24.dp),
+            prominent = true,
+            elevation = 8.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.quick_theme_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(themeOptions.size, key = { themeOptions[it].first }) { index ->
+                        val (key, label) = themeOptions[index]
+                        val selected = currentThemeKey.equals(key, ignoreCase = true)
+                        val previewScheme = modeToTheme(perfToMode(key), activePrimary)
+                        val interactionSource = androidx.compose.runtime.remember {
+                            androidx.compose.foundation.interaction.MutableInteractionSource()
+                        }
+                        val a11yLabel = if (selected) {
+                            stringResource(R.string.quick_theme_selected, label)
+                        } else {
+                            label
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = previewScheme.surfaceContainer,
+                            border = BorderStroke(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f),
+                            ),
+                            modifier = Modifier
+                                .size(width = 92.dp, height = 88.dp)
+                                .liquidPressScale(interactionSource, pressedScale = 0.94f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    role = androidx.compose.ui.semantics.Role.RadioButton,
+                                    onClickLabel = label,
+                                    onClick = { onSelectTheme(key) },
+                                )
+                                .semantics {
+                                    contentDescription = a11yLabel
+                                },
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(8.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(previewScheme.background)
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                        .padding(6.dp),
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.65f)
+                                                .height(5.dp)
+                                                .clip(CircleShape)
+                                                .background(previewScheme.onBackground.copy(alpha = 0.85f)),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.45f)
+                                                .height(6.dp)
+                                                .clip(CircleShape)
+                                                .background(previewScheme.primary),
+                                        )
+                                    }
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .align(Alignment.TopEnd)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            androidx.compose.material3.Icon(
+                                                painter = painterResource(R.drawable.ic_baseline_check_24),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = previewScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.quick_theme_accent_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+
+                androidx.compose.foundation.lazy.LazyRow(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(accentOptions.size, key = { accentOptions[it].first }) { index ->
+                        val (key, label) = accentOptions[index]
+                        val swatchColor = perfToColor(key).color
+                        val selected = currentPrimaryKey.equals(key, ignoreCase = true)
+                        val interactionSource = androidx.compose.runtime.remember {
+                            androidx.compose.foundation.interaction.MutableInteractionSource()
+                        }
+                        val swatchSize by androidx.compose.animation.core.animateDpAsState(
+                            targetValue = if (selected) 34.dp else 28.dp,
+                            animationSpec = if (reducedMotion) {
+                                androidx.compose.animation.core.tween(0)
+                            } else {
+                                androidx.compose.animation.core.spring(
+                                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                                )
+                            },
+                            label = "AccentSwatchSize",
+                        )
+                        val a11yLabel = if (selected) {
+                            stringResource(R.string.quick_theme_selected, label)
+                        } else {
+                            label
+                        }
+                        // 48dp minimum touch target wrapping each visual swatch circle.
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .liquidPressScale(interactionSource, pressedScale = 0.88f)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    role = androidx.compose.ui.semantics.Role.RadioButton,
+                                    onClickLabel = label,
+                                    onClick = { onSelectPrimary(key) },
+                                )
+                                .semantics {
+                                    contentDescription = a11yLabel
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(swatchSize)
+                                    .clip(CircleShape)
+                                    .background(swatchColor)
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.onBackground else Color.White.copy(alpha = 0.25f),
+                                        shape = CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    val luminance = 0.2126f * swatchColor.red + 0.7152f * swatchColor.green + 0.0722f * swatchColor.blue
+                                    androidx.compose.material3.Icon(
+                                        painter = painterResource(R.drawable.ic_baseline_check_24),
+                                        contentDescription = null,
+                                        tint = if (luminance > 0.55f) Color(0xFF101218) else Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

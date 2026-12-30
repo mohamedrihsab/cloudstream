@@ -208,7 +208,10 @@ class SearchViewModel : ViewModel() {
                 return@launchSafe
             }
 
-            if (!isQuickSearch) {
+            val incognito = com.lagradost.cloudstream3.CloudStreamApp.context?.let { ctx ->
+                com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(ctx)
+            } ?: false
+            if (!isQuickSearch && !incognito) {
                 val key = query.hashCode().toString()
                 setKey(
                     "$currentAccount/$SEARCH_HISTORY_KEY",

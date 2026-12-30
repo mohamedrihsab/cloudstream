@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.integerArrayResource
 import androidx.compose.ui.res.painterResource
@@ -123,6 +124,11 @@ object SettingsGeneralScreen : SearchableSettings {
                     icon = painterResource(R.drawable.language_korean_latin_24px),
                     onValueChanged = { value ->
                         settings.general.locale.set(value)
+                        runCatching {
+                            androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+                                androidx.core.os.LocaleListCompat.forLanguageTags(value)
+                            )
+                        }
                         activity?.recreate()
                         return@ListPreference false
                     },
@@ -253,10 +259,10 @@ object SettingsGeneralScreen : SearchableSettings {
                 preferenceItems = persistentListOf(
                     Preference.PreferenceItem.TextPreference(
                         title = stringResource(R.string.github),
-                        subtitle = "https://github.com/recloudstream/cloudstream",
+                        subtitle = "https://github.com/mohamedrihsab/cloudstream",
                         icon = painterResource(R.drawable.ic_github_logo),
                         onClick = {
-                            CloudStreamApp.openBrowser("https://github.com/recloudstream/cloudstream")
+                            CloudStreamApp.openBrowser("https://github.com/mohamedrihsab/cloudstream")
                         }
                     ),
                     Preference.PreferenceItem.TextPreference(
@@ -285,17 +291,90 @@ object SettingsGeneralScreen : SearchableSettings {
                     ),
                 )
             ),
-            Preference.PreferenceItem.TextPreference(
-                title = stringResource(R.string.benene),
-                subtitle = if (bananas == 0) {
-                    stringResource(R.string.benene_count_text_none)
-                } else {
-                    stringResource(R.string.benene_count_text, bananas)
-                },
-                onClick = {
-                    settings.general.bananas.set(bananas + 1)
-                },
-                icon = painterResource(R.drawable.benene),
+            Preference.PreferenceGroup(
+                title = stringResource(R.string.pref_category_recommendations_privacy),
+                preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.CustomPreference(
+                        title = stringResource(R.string.pref_pause_taste_title),
+                        content = {
+                            val paused by com.lagradost.cloudstream3.recommendations.AndroidTasteStore.learningPausedFlow
+                                .collectAsStateWithLifecycle()
+                            // Ensure initial SharedPreferences value is synced once.
+                            androidx.compose.runtime.LaunchedEffect(context) {
+                                com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isLearningPaused(context)
+                            }
+                            com.mihon.presentation.settings.widget.SwitchPreferenceWidget(
+                                title = stringResource(R.string.pref_pause_taste_title),
+                                subtitle = stringResource(
+                                    if (paused) R.string.pref_pause_taste_desc_paused
+                                    else R.string.pref_pause_taste_desc_active
+                                ),
+                                icon = painterResource(R.drawable.encrypted_24px),
+                                checked = paused,
+                                onCheckedChanged = { next ->
+                                    com.lagradost.cloudstream3.recommendations.AndroidTasteStore.setLearningPaused(context, next)
+                                    showToast(
+                                        if (next) R.string.for_you_learning_paused_toast
+                                        else R.string.for_you_learning_resumed_toast
+                                    )
+                                },
+                            )
+                        }
+                    ),
+                    Preference.PreferenceItem.CustomPreference(
+                        title = stringResource(R.string.pref_private_search_title),
+                        content = {
+                            val incognito by com.lagradost.cloudstream3.recommendations.AndroidTasteStore.incognitoSearchFlow
+                                .collectAsStateWithLifecycle()
+                            androidx.compose.runtime.LaunchedEffect(context) {
+                                com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isIncognitoSearch(context)
+                            }
+                            com.mihon.presentation.settings.widget.SwitchPreferenceWidget(
+                                title = stringResource(R.string.pref_private_search_title),
+                                subtitle = stringResource(
+                                    if (incognito) R.string.pref_private_search_desc_on
+                                    else R.string.pref_private_search_desc_off
+                                ),
+                                icon = painterResource(R.drawable.ic_baseline_visibility_off_24),
+                                checked = incognito,
+                                onCheckedChanged = { next ->
+                                    com.lagradost.cloudstream3.recommendations.AndroidTasteStore.setIncognitoSearch(context, next)
+                                    showToast(
+                                        if (next) R.string.pref_private_search_enabled_toast
+                                        else R.string.pref_private_search_disabled_toast
+                                    )
+                                },
+                            )
+                        }
+                    ),
+                    Preference.PreferenceItem.CustomPreference(
+                        title = stringResource(R.string.pref_reset_taste_title),
+                        content = {
+                            var showResetConfirm by remember { mutableStateOf(false) }
+                            if (showResetConfirm) {
+                                ActionDialog(
+                                    icon = painterResource(R.drawable.ic_baseline_delete_outline_24),
+                                    title = stringResource(R.string.for_you_reset_title),
+                                    text = stringResource(R.string.for_you_reset_message),
+                                    confirmText = stringResource(R.string.for_you_reset_action),
+                                    dismissText = stringResource(R.string.cancel),
+                                    dismiss = { showResetConfirm = false },
+                                    confirm = {
+                                        showResetConfirm = false
+                                        com.lagradost.cloudstream3.recommendations.AndroidTasteStore.getInstance(context).clearAll()
+                                        showToast(R.string.for_you_reset_done)
+                                    },
+                                )
+                            }
+                            com.mihon.presentation.settings.widget.TextPreferenceWidget(
+                                title = stringResource(R.string.pref_reset_taste_title),
+                                subtitle = stringResource(R.string.pref_reset_taste_desc),
+                                icon = painterResource(R.drawable.ic_baseline_delete_outline_24),
+                                onPreferenceClick = { showResetConfirm = true },
+                            )
+                        }
+                    ),
+                )
             ),
             Preference.PreferenceItem.InfoPreference(title = stringResource(R.string.legal_notice_text)),
         )

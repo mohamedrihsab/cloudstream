@@ -25,6 +25,23 @@ import androidx.core.view.isVisible
 import androidx.fragment.app.activityViewModels
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updateLayoutParams
+import com.lagradost.cloudstream3.ui.foryou.ForYouScreen
+import com.lagradost.cloudstream3.ui.theme.LiquidGlassSegmentedControl
+import com.lagradost.cloudstream4.compose.CloudStreamThemeAppSettings
 import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -634,6 +651,8 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
 
     private var currentApiName: String? = null
     private var toggleRandomButton = false
+    private var isForYouTabActive = false
+    private var setSwitcherTab: ((Int) -> Unit)? = null
 
     private var bottomSheetDialog: BottomSheetDialog? = null
 
@@ -671,13 +690,147 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         configEvent.invoke()
     }
 
+    private fun applyHomeTabVisibility(binding: FragmentHomeBinding, showForYou: Boolean) {
+        isForYouTabActive = showForYou
+        binding.apply {
+            val reducedMotion = runCatching {
+                android.provider.Settings.Global.getFloat(
+                    homeForYouContainer.context.contentResolver,
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1f,
+                ) == 0f
+            }.getOrDefault(false)
+            homeForYouContainer.animate().cancel()
+            if (showForYou) {
+                if (reducedMotion) {
+                    homeForYouContainer.alpha = 1f
+                    homeForYouContainer.translationY = 0f
+                    homeForYouContainer.isVisible = true
+                } else {
+                    homeForYouContainer.alpha = 0f
+                    homeForYouContainer.translationY = 18.toPx.toFloat()
+                    homeForYouContainer.isVisible = true
+                    homeForYouContainer.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(260L)
+                        .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
+                        .start()
+                }
+                homeMasterRecycler.isInvisible = true
+                homeLoading.isVisible = false
+                homeLoadingError.isVisible = false
+                homeApiFab.isVisible = false
+                homeRandom.isVisible = false
+            } else {
+                if (reducedMotion || !homeForYouContainer.isVisible) {
+                    homeForYouContainer.alpha = 0f
+                    homeForYouContainer.translationY = 0f
+                    homeForYouContainer.isVisible = false
+                } else {
+                    homeForYouContainer.animate()
+                        .alpha(0f)
+                        .translationY(12.toPx.toFloat())
+                        .setDuration(190L)
+                        .setInterpolator(android.view.animation.AccelerateInterpolator())
+                        .withEndAction {
+                            if (!isForYouTabActive) {
+                                homeForYouContainer.isVisible = false
+                            }
+                        }
+                        .start()
+                }
+                homeApiFab.isVisible = isLayout(PHONE)
+                when (homeViewModel.page.value) {
+                    is Resource.Success -> {
+                        homeMasterRecycler.isVisible = true
+                        homeLoading.isVisible = false
+                        homeLoadingError.isVisible = false
+                        homeRandom.isVisible = toggleRandomButton && isLayout(PHONE)
+                    }
+                    is Resource.Failure -> {
+                        homeMasterRecycler.isInvisible = true
+                        homeLoading.isVisible = false
+                        homeLoadingError.isVisible = true
+                    }
+                    is Resource.Loading -> {
+                        homeMasterRecycler.isInvisible = true
+                        homeLoading.isVisible = true
+                        homeLoadingError.isVisible = false
+                    }
+                    null -> Unit
+                }
+            }
+        }
+    }
+
     @SuppressLint("SetTextI18n")
     override fun onBindingCreated(binding: FragmentHomeBinding) {
         context?.let { HomeChildItemAdapter.updatePosterSize(it) }
         (activity as? ComponentActivity)?.attachBackPressedCallback("HomeFragment_BackPress") {
-            handleTvBackPress(this)
+            if (isForYouTabActive) {
+                setSwitcherTab?.invoke(0)
+                applyHomeTabVisibility(binding, showForYou = false)
+            } else {
+                handleTvBackPress(this)
+            }
         }
         binding.apply {
+            val isPhoneLayout = isLayout(PHONE)
+            homeModeSwitcher.isVisible = isPhoneLayout
+            if (isPhoneLayout) {
+                var forYouMounted = false
+                ViewCompat.setOnApplyWindowInsetsListener(homeModeSwitcher) { v, insets ->
+                    val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+                    v.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                        topMargin = statusTop + 10.toPx
+                    }
+                    insets
+                }
+                homeModeSwitcher.setViewCompositionStrategy(
+                    ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
+                )
+                homeForYouContainer.setViewCompositionStrategy(
+                    ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
+                )
+                homeModeSwitcher.setContent {
+                    var selectedTab by remember { mutableIntStateOf(if (isForYouTabActive) 1 else 0) }
+                    setSwitcherTab = { tab -> selectedTab = tab }
+                    CloudStreamThemeAppSettings {
+                        LiquidGlassSegmentedControl(
+                            labels = listOf(
+                                stringResource(R.string.home_tab_browse),
+                                stringResource(R.string.for_you_title),
+                            ),
+                            icons = listOf(
+                                painterResource(R.drawable.home_alt),
+                                painterResource(R.drawable.movie_edit_24px),
+                            ),
+                            selectedIndex = selectedTab,
+                            onSelect = { index ->
+                                selectedTab = index
+                                val showForYou = index == 1
+                                if (showForYou && !forYouMounted) {
+                                    forYouMounted = true
+                                    homeForYouContainer.setContent {
+                                        CloudStreamThemeAppSettings {
+                                            ForYouScreen.EmbeddedContent()
+                                        }
+                                    }
+                                }
+                                applyHomeTabVisibility(binding, showForYou)
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp)
+                                .width(236.dp),
+                            height = 48.dp,
+                        )
+                    }
+                }
+            } else {
+                homeForYouContainer.isVisible = false
+            }
+
             //homeChangeApiLoading.setOnClickListener(apiChangeClickListener)
             //homeChangeApiLoading.setOnClickListener(apiChangeClickListener)
             homeApiFab.setOnClickListener(apiChangeClickListener)
@@ -698,7 +851,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             homeMasterRecycler.setRecycledViewPool(ParentItemAdapter.sharedPool)
             homeMasterRecycler.adapter = homeMasterAdapter
 
-            homeApiFab.isVisible = isLayout(PHONE)
+            homeApiFab.isVisible = isLayout(PHONE) && !isForYouTabActive
 
             homePreviewReloadProvider.setOnClickListener {
                 homeViewModel.loadAndCancel(
@@ -851,7 +1004,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
 
                         homeLoading.isVisible = false
                         homeLoadingError.isVisible = false
-                        homeMasterRecycler.isVisible = true
+                        homeMasterRecycler.isVisible = !isForYouTabActive
                         homeLoadingShimmer.stopShimmer()
 
                         //home_loaded?.isVisible = true
@@ -865,7 +1018,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                                 distinct.randomOrNull()?.let { activity.loadSearchResult(it) }
                             }
 
-                            homeRandom.isVisible = isPhone && hasItems
+                            homeRandom.isVisible = isPhone && hasItems && !isForYouTabActive
                             homeRandom.setOnClickListener(randomClickListener)
                             homeRandomButtonTv.isVisible = !isPhone && hasItems
                             homeRandomButtonTv.setOnClickListener(randomClickListener)
@@ -888,7 +1041,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                         }
 
                         homeLoading.isVisible = false
-                        homeLoadingError.isVisible = true
+                        homeLoadingError.isVisible = !isForYouTabActive
                         homeMasterRecycler.isInvisible = true
 
                         // Based on https://github.com/recloudstream/cloudstream/pull/1438
@@ -919,8 +1072,12 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                     }
 
                     is Resource.Loading -> {
-                        homeLoadingShimmer.startShimmer()
-                        homeLoading.isVisible = true
+                        if (!isForYouTabActive) {
+                            homeLoadingShimmer.startShimmer()
+                            homeLoading.isVisible = true
+                        } else {
+                            homeLoading.isVisible = false
+                        }
                         homeLoadingError.isVisible = false
                         homeMasterRecycler.isInvisible = true
                         (homeMasterRecycler.adapter as? ParentItemAdapter)?.apply {

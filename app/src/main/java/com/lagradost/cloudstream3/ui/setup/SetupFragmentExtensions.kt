@@ -90,8 +90,13 @@ class SetupFragmentExtensions : BaseFragment<FragmentSetupExtensionsBinding>(
                         } else {
                             findNavController().navigate(R.id.action_navigation_setup_extensions_to_navigation_setup_media)
                         }
-                    else
-                        findNavController().navigate(R.id.navigation_home)
+                    else {
+                        val nav = findNavController()
+                        val opts = androidx.navigation.NavOptions.Builder()
+                            .setPopUpTo(nav.graph.id, inclusive = true)
+                            .build()
+                        nav.navigate(R.id.navigation_home, null, opts)
+                    }
                 }
 
                 prevBtt.setOnClickListener {

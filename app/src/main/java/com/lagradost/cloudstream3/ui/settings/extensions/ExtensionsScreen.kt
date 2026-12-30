@@ -106,6 +106,7 @@ import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.ui.settings.SettingsFragmentScreen
 import com.lagradost.cloudstream3.ui.settings.SettingsProvidersScreen.toStringRes
 import com.lagradost.cloudstream3.ui.settings.extensions.RepoAdapter.Companion.SHAREABLE_REPO_SEPARATOR
+import com.lagradost.cloudstream3.ui.theme.liquidGlassSurface
 import com.lagradost.cloudstream3.utils.SubtitleHelper.fromTagToLanguageName
 import com.lagradost.cloudstream3.utils.SubtitleHelper.getNameNextToFlagEmoji
 import com.lagradost.cloudstream3.utils.UIHelper.navigate
@@ -407,9 +408,47 @@ object ExtensionsScreen : Screen {
 
         var languageDialog by remember { mutableStateOf(false) }
         var deleteDialog by remember { mutableStateOf(false) }
+        var installAllDialog by remember { mutableStateOf(false) }
         val derivedRepositoryState = state.derivedRepositoryState
 
         val activeRepository = state.pluginFilter.repository
+        val installablePlugins = remember(state.plugins.data, activeRepository, state.searchPlugins) {
+            if (!state.searchPlugins) emptyList()
+            else state.plugins.data.values.filter { plugin ->
+                (activeRepository == null || plugin.repository == activeRepository) &&
+                    plugin.downloadLocation == null &&
+                    plugin.source != null &&
+                    plugin.status !is PluginStatus.Downloading
+            }
+        }
+        if (state.searchPlugins && installablePlugins.isNotEmpty()) {
+            WhiteIconButton(onClick = {
+                installAllDialog = true
+            }) {
+                Icon(
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    painter = painterResource(R.drawable.netflix_download),
+                    contentDescription = "Select all & install"
+                )
+            }
+        }
+        if (installAllDialog) {
+            ActionDialog(
+                title = "Install All Extensions",
+                text = "Download and install all ${installablePlugins.size} available extension(s)${if (activeRepository != null) " from this repository" else ""}?",
+                icon = painterResource(R.drawable.netflix_download),
+                dismiss = { installAllDialog = false },
+                confirm = {
+                    installAllDialog = false
+                    installablePlugins.forEach { plugin ->
+                        onAction(ExtensionsAction.DownloadPlugin(plugin.uuid))
+                    }
+                },
+                confirmText = "Install All (${installablePlugins.size})",
+                dismissText = stringResource(R.string.cancel),
+            )
+        }
+
         if (state.searchPlugins && activeRepository != null && derivedRepositoryState.notDownloaded != derivedRepositoryState.total) {
             WhiteIconButton(onClick = {
                 deleteDialog = true
@@ -639,7 +678,7 @@ object ExtensionsScreen : Screen {
                 }
 
                 items(items = state.plugins.sorted, key = { uuid -> uuid }) { uuid ->
-                    val plugin = state.plugins[uuid]!!
+                    val plugin = state.plugins[uuid] ?: return@items
                     val isHighlighted = uuid == highLight
                     CompositionLocalProvider(
                         LocalPreferenceHighlighted provides isHighlighted,
@@ -762,7 +801,7 @@ object ExtensionsScreen : Screen {
                 }
 
                 items(items = state.repositories.sorted, key = { uuid -> uuid }) { uuid ->
-                    val repository = state.repositories[uuid]!!
+                    val repository = state.repositories[uuid] ?: return@items
                     val isHighlighted = uuid == highLight
                     val derivedState = state.plugins.state.repositories[uuid]
 
@@ -1416,65 +1455,206 @@ object ExtensionsScreen : Screen {
         }
 
         val nextFocusRequester = remember { FocusRequester() }
+        var bulkMode by remember(dialog) { mutableStateOf(false) }
+        var bulkUrls by remember { mutableStateOf("") }
+        var bulkImporting by remember { mutableStateOf(false) }
+        var bulkStatus by remember { mutableStateOf<String?>(null) }
+        var bulkErrors by remember { mutableStateOf<List<String>>(emptyList()) }
+        val scope = rememberCoroutineScope()
+        val resources = androidx.compose.ui.platform.LocalResources.current
 
         AlertDialog(
             containerColor = MaterialTheme.colorScheme.background,
             onDismissRequest = {
-                onAction(SetRepositoryDialog(null))
+                if (!bulkImporting) onAction(SetRepositoryDialog(null))
             },
             confirmButton = {
-                WhiteButton(text = stringResource(R.string.add_repository), onClick = {
-                    onAction(DownloadRepositoryWithDialog(url = dialog.url))
-                }, modifier = Modifier.focusRequester(nextFocusRequester))
+                if (bulkMode) {
+                    WhiteButton(
+                        text = stringResource(
+                            if (bulkImporting) R.string.bulk_import_importing else R.string.bulk_import_action
+                        ),
+                        onClick = {
+                            if (bulkImporting) return@WhiteButton
+                            val parsed = BulkRepoImportParser.parse(bulkUrls)
+                            if (parsed.validUrls.isEmpty()) {
+                                bulkStatus = resources.getString(R.string.bulk_import_empty_error)
+                                bulkErrors = parsed.invalidEntries.take(5)
+                                return@WhiteButton
+                            }
+                            bulkImporting = true
+                            bulkErrors = emptyList()
+                            bulkStatus = com.lagradost.cloudstream3.utils.formatIcuPattern(
+                                resources.getString(R.string.bulk_import_progress),
+                                mapOf("count" to parsed.validUrls.size),
+                            )
+                            scope.launch {
+                                val existingUrls = AndroidRepositoryManager.getRepositories()
+                                    .mapTo(hashSetOf()) { it.url.trim().lowercase() }
+                                var added = 0
+                                var skipped = 0
+                                var failed = 0
+                                val failures = mutableListOf<String>()
+                                if (parsed.invalidEntries.isNotEmpty()) {
+                                    failures += com.lagradost.cloudstream3.utils.formatIcuPattern(
+                                        resources.getString(R.string.bulk_import_invalid_count),
+                                        mapOf("count" to parsed.invalidEntries.size),
+                                    )
+                                }
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    for (rawUrl in parsed.validUrls) {
+                                        if (rawUrl.lowercase() in existingUrls) {
+                                            skipped++
+                                            continue
+                                        }
+                                        val res = runCatching {
+                                            AndroidRepositoryManager.getPlugins(
+                                                com.lagradost.cloudstream4.viewmodels.RepositoryInfo(
+                                                    name = rawUrl,
+                                                    url = rawUrl,
+                                                    iconUrl = null,
+                                                    description = null,
+                                                ),
+                                                kotlin.uuid.Uuid.random(),
+                                            )
+                                        }
+                                        res.onSuccess { (info, _) ->
+                                            existingUrls += info.url.trim().lowercase()
+                                            added++
+                                        }.onFailure { err ->
+                                            if (err is kotlinx.coroutines.CancellationException) throw err
+                                            failed++
+                                            val shortHost = rawUrl.substringAfter("://").substringBefore('/').ifBlank { rawUrl }
+                                            failures += "$shortHost: ${err.message ?: err::class.simpleName}"
+                                        }
+                                    }
+                                }
+                                bulkImporting = false
+                                onAction(com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init)
+                                val summary = resources.getString(R.string.bulk_import_result, added, skipped, failed)
+                                com.lagradost.cloudstream3.CommonActivity.showToast(
+                                    summary,
+                                    android.widget.Toast.LENGTH_LONG,
+                                )
+                                if (failures.isEmpty() && (added > 0 || skipped > 0)) {
+                                    onAction(SetRepositoryDialog(null))
+                                } else {
+                                    bulkStatus = summary
+                                    bulkErrors = failures.take(4)
+                                }
+                            }
+                        },
+                    )
+                } else {
+                    WhiteButton(text = stringResource(R.string.add_repository), onClick = {
+                        onAction(DownloadRepositoryWithDialog(url = dialog.url))
+                    }, modifier = Modifier.focusRequester(nextFocusRequester))
+                }
             },
             dismissButton = {
                 BlackButton(text = stringResource(R.string.cancel), onClick = {
-                    onAction(SetRepositoryDialog(null))
+                    if (!bulkImporting) onAction(SetRepositoryDialog(null))
                 })
             },
             text = {
-                Column {
-                    BlackTextField(
-                        value = dialog.url,
-                        placeHolder = stringResource(R.string.repository_url_hint),
-                        keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Uri),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                onAction(DownloadRepositoryWithDialog(url = dialog.url))
-                            },
-                            onNext = {
-                                nextFocusRequester.requestFocus()
-                            }
-                        ),
-                        singleLine = true
-                    ) { newValue ->
-                        onAction(
-                            SetRepositoryDialog(
-                                dialog.copy(
-                                    url = newValue,
-                                    error = null
-                                )
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.lagradost.cloudstream4.compose.WhiteFilterChip(
+                            selected = !bulkMode,
+                            label = stringResource(R.string.bulk_import_tab_single),
+                            onClick = { if (!bulkImporting) bulkMode = false },
+                        )
+                        com.lagradost.cloudstream4.compose.WhiteFilterChip(
+                            selected = bulkMode,
+                            label = stringResource(R.string.bulk_import_tab_bulk),
+                            onClick = { if (!bulkImporting) bulkMode = true },
                         )
                     }
-                    Crossfade(dialog.loading) { loading ->
-                        if (loading) {
-                            Column {
-                                Spacer(modifier = Modifier.height(MaterialTheme.padding.medium))
-                                LinearProgressIndicator(
-                                    modifier = Modifier.width(TextFieldDefaults.MinWidth),
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                )
+
+                    if (bulkMode) {
+                        BlackTextField(
+                            value = bulkUrls,
+                            placeHolder = stringResource(R.string.bulk_import_hint),
+                            singleLine = false,
+                            modifier = Modifier.fillMaxWidth().height(128.dp),
+                        ) { newValue ->
+                            bulkUrls = newValue
+                            bulkStatus = null
+                            bulkErrors = emptyList()
+                        }
+                        if (bulkImporting) {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            )
+                        }
+                        bulkStatus?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                        if (bulkErrors.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                bulkErrors.forEach { line ->
+                                    Text(
+                                        text = line,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        maxLines = 2,
+                                    )
+                                }
                             }
-                        } else {
-                            ErrorButton(dialog.error)
+                        }
+                    } else {
+                        BlackTextField(
+                            value = dialog.url,
+                            placeHolder = stringResource(R.string.repository_url_hint),
+                            keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Uri),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    onAction(DownloadRepositoryWithDialog(url = dialog.url))
+                                },
+                                onNext = {
+                                    nextFocusRequester.requestFocus()
+                                }
+                            ),
+                            singleLine = true
+                        ) { newValue ->
+                            onAction(
+                                SetRepositoryDialog(
+                                    dialog.copy(
+                                        url = newValue,
+                                        error = null
+                                    )
+                                )
+                            )
+                        }
+                        Crossfade(dialog.loading, label = "AddRepoLoading") { loading ->
+                            if (loading) {
+                                Column {
+                                    Spacer(modifier = Modifier.height(MaterialTheme.padding.medium))
+                                    LinearProgressIndicator(
+                                        modifier = Modifier.width(TextFieldDefaults.MinWidth),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    )
+                                }
+                            } else {
+                                ErrorButton(dialog.error)
+                            }
                         }
                     }
                 }
             },
             title = {
-                Text(text = stringResource(R.string.add_repository))
+                Text(
+                    text = stringResource(
+                        if (bulkMode) R.string.bulk_import_title else R.string.add_repository
+                    )
+                )
             })
     }
 
@@ -1527,7 +1707,7 @@ object ExtensionsScreen : Screen {
 
     @Composable
     fun RepositoryIcon(iconUrl: String?, defaultIcon: Painter) {
-        if (iconUrl != null) {
+        if (!iconUrl.isNullOrBlank()) {
             AsyncImage(
                 model = remapUrl(url = iconUrl, size = 24.dp),
                 contentDescription = null,
@@ -1721,6 +1901,11 @@ object ExtensionsScreen : Screen {
 
         BasePreferenceWidget(
             modifier = modifier
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = 4.dp,
+                )
                 .focusRequester(backgroundFocusRequester)
                 .focusProperties {
                     end = buttonFocusRequester

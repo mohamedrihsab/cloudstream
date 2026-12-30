@@ -88,6 +88,7 @@
         android:pageSizeCompat="enabled"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:localeConfig="@xml/locales_config"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true"
         tools:targetApi="${target_sdk_version}">

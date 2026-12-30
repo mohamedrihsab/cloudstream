@@ -198,6 +198,7 @@ import kotlin.system.exitProcess
 
 class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCallback {
     companion object {
+        private const val KEY_RESTORE_DEST_ID = "cs_restore_dest_id"
         var activityResultLauncher: ActivityResultLauncher<Intent>? = null
 
         const val TAG = "MAINACT"
@@ -275,6 +276,13 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
          * Used by DataStoreHelper to fully reload Navigation Rail header picture
          */
         val reloadAccountEvent = Event<Boolean>()
+
+        /**
+         * True when the phone Compose shell is the visible destination (and not covered by legacy
+         * Fragments such as GeneratorPlayer). Prevents Compose BackHandler from finishing the Activity
+         * when the user presses Back inside the video player.
+         */
+        val isComposeShellVisible = kotlinx.coroutines.flow.MutableStateFlow(true)
 
         /**
          * @return true if the str has launched an app task (be it successful or not)
@@ -1305,10 +1313,20 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                 padTop = false
             )
 
+            if (!isLayout(TV or EMULATOR)) {
+                navView.isVisible = false
+                navRailView.isVisible = false
+                navHostFragment.isVisible = false
+            }
+
             composeView.apply {
                 setContent {
-                    CloudStreamThemeAppSettings {
-                        MainActivityScreen.Content()
+                    if (isLayout(TV or EMULATOR)) {
+                        CloudStreamThemeAppSettings {
+                            MainActivityScreen.Content()
+                        }
+                    } else {
+                        com.lagradost.cloudstream3.ui.navigation.CloudStreamPhoneApp()
                     }
                 }
             }
@@ -1696,7 +1714,23 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                 }
             }
 
-            if (navDestination.matchDestination(R.id.navigation_home)) {
+            if (!isLayout(TV or EMULATOR)) {
+                val isShellDest = navDestination.id in setOf(
+                    R.id.navigation_home,
+                    R.id.navigation_search,
+                    R.id.navigation_library,
+                    R.id.navigation_downloads,
+                    R.id.navigation_settings,
+                )
+                binding?.apply {
+                    navView.isVisible = false
+                    navRailView.isVisible = false
+                    this.navHostFragment.isVisible = !isShellDest
+                    this.composeView.isVisible = isShellDest
+                }
+                isComposeShellVisible.value = isShellDest
+                detachBackPressedCallback("MainActivity")
+            } else if (navDestination.matchDestination(R.id.navigation_home)) {
                 attachBackPressedCallback("MainActivity") {
                     showConfirmExitDialog(settingsManager)
                 }
@@ -2070,6 +2104,66 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
 
         // Start the download queue
         DownloadQueueManager.init(this)
+
+        // Restore exact destination (e.g. Settings -> UI or General) if Activity was recreated
+        // for a layout or locale change instead of jumping back to Home.
+        val restoreId = savedInstanceState?.getInt(KEY_RESTORE_DEST_ID, 0) ?: 0
+        if (restoreId != 0 && navController.currentDestination?.id != restoreId) {
+            navHostFragment.view?.post {
+                safe {
+                    if (navController.currentDestination?.id != restoreId) {
+                        navController.navigate(restoreId)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        val navHostFragment =
+            supportFragmentManager.findFragmentById(R.id.nav_host_fragment) as? NavHostFragment
+        val currentId = navHostFragment?.navController?.currentDestination?.id ?: 0
+        if (currentId != 0 && currentId != R.id.navigation_home) {
+            outState.putInt(KEY_RESTORE_DEST_ID, currentId)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    /**
+     * Smoothly applies theme and accent changes to window bars and navigation chrome in-place
+     * without recreating the Activity (keeping the user right on the current screen).
+     */
+    fun syncThemeChrome() {
+        loadThemes(this)
+        setNavigationBarColorCompat(R.attr.primaryGrayBackground)
+        val primaryColor = getResourceColor(R.attr.colorPrimary, 1.0f)
+        val rippleColor = ColorStateList.valueOf(getResourceColor(R.attr.colorPrimary, 0.14f))
+        val navBg = getResourceColor(R.attr.primaryGrayBackground, 1.0f)
+        binding?.navView?.apply {
+            itemRippleColor = rippleColor
+            itemActiveIndicatorColor = rippleColor
+            setBackgroundResource(R.drawable.liquid_glass_nav_bg)
+            backgroundTintList = ColorStateList.valueOf(
+                androidx.core.graphics.ColorUtils.setAlphaComponent(navBg, 212)
+            )
+            itemIconTintList = ColorStateList(
+                arrayOf(
+                    intArrayOf(android.R.attr.state_checked),
+                    intArrayOf(-android.R.attr.state_checked),
+                ),
+                intArrayOf(
+                    primaryColor,
+                    getResourceColor(R.attr.grayTextColor, 1.0f),
+                ),
+            )
+        }
+        binding?.navRailView?.apply {
+            itemRippleColor = rippleColor
+            itemActiveIndicatorColor = rippleColor
+            setBackgroundColor(navBg)
+        }
+        binding?.homeRoot?.setBackgroundColor(getResourceColor(R.attr.primaryBlackBackground, 1.0f))
+        window.decorView.setBackgroundColor(getResourceColor(R.attr.primaryBlackBackground, 1.0f))
     }
 
     /** Biometric stuff **/
@@ -2092,4 +2186,5 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             false
         }
     }
+
 }

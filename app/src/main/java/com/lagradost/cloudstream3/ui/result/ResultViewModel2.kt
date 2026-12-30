@@ -2691,6 +2691,17 @@ class ResultViewModel2 : ViewModel() {
                             cacheTime = System.currentTimeMillis(),
                         )
                     )
+                    com.lagradost.cloudstream3.CloudStreamApp.context?.let { appCtx ->
+                        val store = com.lagradost.cloudstream3.recommendations.AndroidTasteStore.getInstance(appCtx)
+                        val paused = com.lagradost.cloudstream3.recommendations.AndroidTasteStore.isLearningPaused(appCtx)
+                        store.recordLoadMetadata(
+                            apiName = apiName,
+                            url = validUrl,
+                            language = api.lang,
+                            response = loadResponse,
+                            paused = paused,
+                        )
+                    }
                     if (loadTrailers)
                         loadTrailers(data.value)
                     postSuccessful(

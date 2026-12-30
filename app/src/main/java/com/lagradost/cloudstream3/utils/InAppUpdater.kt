@@ -38,8 +38,9 @@ import java.io.IOException
 import java.io.InputStreamReader
 
 object InAppUpdater {
-    private const val GITHUB_USER_NAME = "recloudstream"
+    private const val GITHUB_USER_NAME = "mohamedrihsab"
     private const val GITHUB_REPO = "cloudstream"
+    private const val PRERELEASE_TAG = "Android-v4-alpha"
 
     private const val PRERELEASE_PACKAGE_NAME = "com.lagradost.cloudstream3.prerelease"
     private const val LOG_TAG = "InAppUpdater"
@@ -152,28 +153,27 @@ object InAppUpdater {
 
     private suspend fun Activity.getPreReleaseUpdate(): Update {
         val tagUrl =
-            "https://api.github.com/repos/$GITHUB_USER_NAME/$GITHUB_REPO/git/ref/tags/pre-release"
-        val releaseUrl = "https://api.github.com/repos/$GITHUB_USER_NAME/$GITHUB_REPO/releases"
+            "https://api.github.com/repos/$GITHUB_USER_NAME/$GITHUB_REPO/git/ref/tags/$PRERELEASE_TAG"
+        val releaseUrl =
+            "https://api.github.com/repos/$GITHUB_USER_NAME/$GITHUB_REPO/releases/tags/$PRERELEASE_TAG"
         val headers = mapOf("Accept" to "application/vnd.github.v3+json")
-        val response = parseJson<Array<GithubRelease>>(
-            app.get(releaseUrl, headers = headers).text
-        ).toList()
-
-        val found = response.lastOrNull { rel ->
-            rel.prerelease || rel.tagName == "pre-release"
-        }
-
-        val foundAsset = found?.assets?.filter { it ->
-            it.contentType == "application/vnd.android.package-archive"
-        }?.getOrNull(0)
-
-        if (foundAsset == null) {
+        val releaseResp = app.get(releaseUrl, headers = headers)
+        if (!releaseResp.isSuccessful) {
             return Update(false, null, null, null, null)
         }
+        val found = parseJson<GithubRelease>(releaseResp.text)
 
-        val tagResponse = parseJson<GithubTag>(app.get(tagUrl, headers = headers).text)
+        val foundAsset = found.assets.firstOrNull { asset ->
+            asset.contentType == "application/vnd.android.package-archive"
+        } ?: return Update(false, null, null, null, null)
+
+        val tagResp = app.get(tagUrl, headers = headers)
+        if (!tagResp.isSuccessful) {
+            return Update(false, null, null, null, null)
+        }
+        val tagResponse = parseJson<GithubTag>(tagResp.text)
         val updateCommitHash = tagResponse.githubObject.sha.trim().take(7)
-        Log.d(LOG_TAG, "Fetched GitHub tag: $updateCommitHash")
+        Log.d(LOG_TAG, "Fetched GitHub tag $PRERELEASE_TAG: $updateCommitHash")
 
         return Update(
             currentCommitHash() != updateCommitHash,

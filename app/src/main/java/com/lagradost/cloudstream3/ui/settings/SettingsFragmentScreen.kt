@@ -84,6 +84,13 @@ import com.lagradost.cloudstream4.compose.TV
 import com.lagradost.cloudstream4.compose.circleBorder
 import com.lagradost.cloudstream4.compose.focusOutline
 import com.lagradost.cloudstream4.compose.isLayout
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.clip
+import com.lagradost.cloudstream3.ui.theme.LiquidGlassCard
+import com.lagradost.cloudstream3.ui.theme.liquidPressScale
+import com.lagradost.cloudstream3.ui.theme.liquidSpecularRim
+import com.lagradost.cloudstream3.ui.theme.rememberLiquidGlassPalette
 import com.lagradost.cloudstream4.theme.CloudStreamPreviewTheme
 import com.mihon.material.padding
 import com.mihon.presentation.settings.SearchableSettings
@@ -231,41 +238,57 @@ object SettingsFragmentScreen : Screen {
                     DataStoreHelper.getCurrentAccount() ?: default
                 }
 
-                Row(
+                val accountInteraction = remember { MutableInteractionSource() }
+                LiquidGlassCard(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .focusOutline()
-                        .clickable {
-                            activity.navigate(
-                                R.id.accountSelectActivity,
-                                Bundle().apply { putBoolean("isFromMainActivity", true) }
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .liquidPressScale(accountInteraction, pressedScale = 0.975f),
+                    shape = RoundedCornerShape(24.dp),
+                    prominent = true,
+                    elevation = 8.dp,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusOutline(shape = RoundedCornerShape(24.dp))
+                            .clickable(
+                                interactionSource = accountInteraction,
+                                indication = null,
+                            ) {
+                                activity.navigate(
+                                    R.id.accountSelectActivity,
+                                    Bundle().apply { putBoolean("isFromMainActivity", true) }
+                                )
+                            }
+                            .padding(
+                                vertical = MaterialTheme.padding.medium,
+                                horizontal = MaterialTheme.padding.medium
+                            )
+                    ) {
+                        val image =
+                            account.customImage ?: profileImages.getOrNull(account.defaultImageIndex)
+                            ?: profileImages.first()
+
+                        AsyncImage(
+                            contentScale = ContentScale.Crop,
+                            model = image,
+                            modifier = Modifier.circleBorder(52.dp),
+                            contentDescription = null,
+                        )
+                        Spacer(modifier = Modifier.width(MaterialTheme.padding.medium))
+                        Column {
+                            Text(
+                                text = account.name,
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                            Text(
+                                text = stringResource(R.string.title_settings),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        .padding(
-                            vertical = MaterialTheme.padding.large,
-                            horizontal = MaterialTheme.padding.medium
-                        )
-                ) {
-                    val image =
-                        account.customImage ?: profileImages.getOrNull(account.defaultImageIndex)
-                        ?: profileImages.first()
-
-                    AsyncImage(
-                        contentScale = ContentScale.Crop,
-                        model = image,
-                        modifier = Modifier.circleBorder(50.dp),
-                        contentDescription = null,
-                    )
-                    Spacer(modifier = Modifier.width(MaterialTheme.padding.medium))
-                    Column {
-                        Text(
-                            text = account.name,
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                        Text(
-                            text = stringResource(R.string.title_settings),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
                     }
                 }
 
@@ -285,8 +308,18 @@ object SettingsFragmentScreen : Screen {
                             modifier = Modifier
                                 .nestedScroll(parentFirstScrollConnection)
                         ) {
-                            screens.forEach { settingsTab ->
-                                SettingsTab(settingsTab)
+                            LiquidGlassCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(24.dp),
+                                elevation = 6.dp,
+                            ) {
+                                Column {
+                                    screens.forEach { settingsTab ->
+                                        SettingsTab(settingsTab)
+                                    }
+                                }
                             }
                             BuildStamp()
                         }
@@ -317,6 +350,7 @@ object SettingsFragmentScreen : Screen {
         val focusManager = LocalFocusManager.current
         val focusRequester = remember { FocusRequester() }
         val isTv = isLayout(TV)
+        val glassPalette = rememberLiquidGlassPalette(prominent = hasFocus)
         TextField(
             state = textFieldState,
             keyboardOptions = KeyboardOptions.Default.copy(
@@ -334,6 +368,11 @@ object SettingsFragmentScreen : Screen {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp - 12.dp * focusProgress)
+                .liquidSpecularRim(
+                    shape = CircleShape,
+                    topLeftColor = if (hasFocus) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else glassPalette.borderTopLeft,
+                    bottomRightColor = glassPalette.borderBottomRight,
+                )
                 .focusOutline(enabled = isTv, CircleShape)
                 .onFocusChanged { newFocus ->
                     hasFocus = newFocus.hasFocus
@@ -363,8 +402,8 @@ object SettingsFragmentScreen : Screen {
             },
             shape = CircleShape,
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                focusedContainerColor = glassPalette.fillTop,
+                unfocusedContainerColor = glassPalette.fillBottom,
                 unfocusedLeadingIconColor = MaterialTheme.colorScheme.onBackground,
                 unfocusedTrailingIconColor = MaterialTheme.colorScheme.onBackground,
                 focusedTrailingIconColor = MaterialTheme.colorScheme.onBackground,
