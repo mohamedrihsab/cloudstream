@@ -305,9 +305,13 @@ fun CloudStreamPhoneApp() {
                         }
                     }
 
-            // Prevent Back on Home from popping the hidden legacy XML NavHost back to initial Setup screens
+            val isShellVisible by com.lagradost.cloudstream3.MainActivity.isComposeShellVisible.collectAsStateWithLifecycle()
+            val themeConfig = com.lagradost.cloudstream3.ui.designsystem.theme.LocalGlassThemeConfig.current
+
+            // Prevent Back on Home from popping the hidden legacy XML NavHost back to initial Setup screens,
+            // while NEVER intercepting Back when a legacy Fragment such as GeneratorPlayer is on top.
             androidx.activity.compose.BackHandler(
-                enabled = !searchOpen && destName.contains("Home"),
+                enabled = isShellVisible && !searchOpen && destName.contains("Home"),
             ) {
                 activity?.finish()
             }
@@ -350,6 +354,12 @@ fun CloudStreamPhoneApp() {
                     )
                 },
                 onDismiss = { searchOpen = false },
+            )
+
+            // Optional winter snowflakes overlay (strictly Dec 20 – Jan 15 inclusive)
+            com.lagradost.cloudstream3.ui.designsystem.components.SnowfallOverlay(
+                enabled = themeConfig.snowflakesEnabled,
+                reducedMotion = themeConfig.reducedMotionOverride,
             )
 
             // Preserved App Update dialog overlay

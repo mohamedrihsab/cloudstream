@@ -101,7 +101,11 @@ fun ProviderPickerSheet(
                     .fillMaxWidth()
                     .heightIn(max = 360.dp),
             ) {
-                items(providers, key = { it.name }) { provider ->
+                items(
+                    count = providers.size,
+                    key = { idx -> val p = providers[idx]; "${idx}_${p.name}_${p.mainUrl}" },
+                ) { idx ->
+                    val provider = providers[idx]
                     val interaction = remember { MutableInteractionSource() }
                     GlassCard(
                         shape = GlassShapes.Card,

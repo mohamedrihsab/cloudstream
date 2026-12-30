@@ -287,11 +287,20 @@ object UIHelper {
             if (fromBackPressedCallback != null) {
                 disableBackPressedCallback(fromBackPressedCallback)
             }
+            val performPop = {
+                val navHost = supportFragmentManager.findFragmentById(com.lagradost.cloudstream3.R.id.nav_host_fragment) as? androidx.navigation.fragment.NavHostFragment
+                val poppedNav = if (fromBackPressedCallback == "FullScreenPlayer" && navHost?.navController?.previousBackStackEntry != null) {
+                    navHost.navController.popBackStack()
+                } else {
+                    false
+                }
+                if (!poppedNav) {
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
             if (!supportFragmentManager.isStateSaved) {
-                // Get the top fragment from the back stack
                 Log.d("popFragment", "Destroying Fragment")
-                // If the state is not saved, it's safe to perform the back press action.
-                onBackPressedDispatcher.onBackPressed()
+                performPop()
             } else {
                 // If the state is saved, retry the back press action after a slight delay.
                 // This gives the FragmentManager time to complete any ongoing state-saving
@@ -299,7 +308,7 @@ object UIHelper {
                 delay(100)
                 if (!supportFragmentManager.isStateSaved) {
                     Log.d("popFragment", "Destroying after delay")
-                    onBackPressedDispatcher.onBackPressed()
+                    performPop()
                 }
             }
             if (fromBackPressedCallback != null) {

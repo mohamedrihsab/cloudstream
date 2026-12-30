@@ -678,7 +678,7 @@ object ExtensionsScreen : Screen {
                 }
 
                 items(items = state.plugins.sorted, key = { uuid -> uuid }) { uuid ->
-                    val plugin = state.plugins[uuid]!!
+                    val plugin = state.plugins[uuid] ?: return@items
                     val isHighlighted = uuid == highLight
                     CompositionLocalProvider(
                         LocalPreferenceHighlighted provides isHighlighted,
@@ -801,7 +801,7 @@ object ExtensionsScreen : Screen {
                 }
 
                 items(items = state.repositories.sorted, key = { uuid -> uuid }) { uuid ->
-                    val repository = state.repositories[uuid]!!
+                    val repository = state.repositories[uuid] ?: return@items
                     val isHighlighted = uuid == highLight
                     val derivedState = state.plugins.state.repositories[uuid]
 
@@ -1707,7 +1707,7 @@ object ExtensionsScreen : Screen {
 
     @Composable
     fun RepositoryIcon(iconUrl: String?, defaultIcon: Painter) {
-        if (iconUrl != null) {
+        if (!iconUrl.isNullOrBlank()) {
             AsyncImage(
                 model = remapUrl(url = iconUrl, size = 24.dp),
                 contentDescription = null,

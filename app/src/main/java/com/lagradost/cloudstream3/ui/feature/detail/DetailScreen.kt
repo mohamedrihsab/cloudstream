@@ -445,12 +445,21 @@ fun DetailScreen(
                         .fillMaxWidth()
                         .height(400.dp),
                 ) {
-                    AsyncImage(
-                        model = state.backdropUrl ?: state.posterUrl,
-                        contentDescription = state.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    val heroImageUrl = (state.backdropUrl ?: state.posterUrl)?.takeIf { it.isNotBlank() }
+                    if (heroImageUrl != null) {
+                        AsyncImage(
+                            model = heroImageUrl,
+                            contentDescription = state.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(tokens.backgroundElevated),
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -693,20 +702,33 @@ fun DetailScreen(
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            items(state.cast, key = { "${it.name}_${it.role.orEmpty()}" }) { member ->
+                            items(
+                                count = state.cast.size,
+                                key = { idx -> val m = state.cast[idx]; "${idx}_${m.name}_${m.role.orEmpty()}" },
+                            ) { idx ->
+                                val member = state.cast[idx]
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.width(74.dp),
                                 ) {
-                                    AsyncImage(
-                                        model = member.imageUrl,
-                                        contentDescription = member.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(64.dp)
-                                            .clip(CircleShape)
-                                            .background(tokens.backgroundElevated),
-                                    )
+                                    if (!member.imageUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = member.imageUrl,
+                                            contentDescription = member.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(64.dp)
+                                                .clip(CircleShape)
+                                                .background(tokens.backgroundElevated),
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(64.dp)
+                                                .clip(CircleShape)
+                                                .background(tokens.backgroundElevated),
+                                        )
+                                    }
                                     Spacer(Modifier.height(6.dp))
                                     Text(
                                         text = member.name,
@@ -780,16 +802,26 @@ fun DetailScreen(
                                     .fillMaxWidth()
                                     .padding(10.dp),
                             ) {
-                                AsyncImage(
-                                    model = ep.posterUrl,
-                                    contentDescription = ep.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .width(86.dp)
-                                        .height(54.dp)
-                                        .clip(GlassShapes.MiniThumb)
-                                        .background(tokens.backgroundElevated),
-                                )
+                                if (!ep.posterUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = ep.posterUrl,
+                                        contentDescription = ep.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(86.dp)
+                                            .height(54.dp)
+                                            .clip(GlassShapes.MiniThumb)
+                                            .background(tokens.backgroundElevated),
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(86.dp)
+                                            .height(54.dp)
+                                            .clip(GlassShapes.MiniThumb)
+                                            .background(tokens.backgroundElevated),
+                                    )
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = ep.title,

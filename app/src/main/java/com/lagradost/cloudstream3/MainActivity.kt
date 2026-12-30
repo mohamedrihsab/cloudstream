@@ -278,6 +278,13 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         val reloadAccountEvent = Event<Boolean>()
 
         /**
+         * True when the phone Compose shell is the visible destination (and not covered by legacy
+         * Fragments such as GeneratorPlayer). Prevents Compose BackHandler from finishing the Activity
+         * when the user presses Back inside the video player.
+         */
+        val isComposeShellVisible = kotlinx.coroutines.flow.MutableStateFlow(true)
+
+        /**
          * @return true if the str has launched an app task (be it successful or not)
          * @param isWebview does not handle providers and opening download page if true. Can still add repos and login.
          * */
@@ -1721,6 +1728,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                     this.navHostFragment.isVisible = !isShellDest
                     this.composeView.isVisible = isShellDest
                 }
+                isComposeShellVisible.value = isShellDest
                 detachBackPressedCallback("MainActivity")
             } else if (navDestination.matchDestination(R.id.navigation_home)) {
                 attachBackPressedCallback("MainActivity") {

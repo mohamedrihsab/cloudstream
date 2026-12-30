@@ -207,7 +207,7 @@ fun HomeScreen(
                         ) {
                             Text(
                                 text = state.errorMessage ?: if (mode == HomeFeedMode.ForYou) {
-                                    "Watch or search a few titles to train your on-device Taste Graph."
+                                    "Watch or search a few titles to see recommendations here."
                                 } else {
                                     "No content returned from this provider."
                                 },
@@ -231,7 +231,12 @@ fun HomeScreen(
                         }
                     }
                 } else {
-                    items(activeRows, key = { it.key }, contentType = { "poster_rail" }) { row ->
+                    items(
+                        count = activeRows.size,
+                        key = { rIdx -> "${rIdx}_${activeRows[rIdx].key}" },
+                        contentType = { "poster_rail" },
+                    ) { rIdx ->
+                        val row = activeRows[rIdx]
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = row.title,
@@ -243,7 +248,12 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 20.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(row.items, key = { "${row.key}_${it.id}" }, contentType = { "poster" }) { card ->
+                                items(
+                                    count = row.items.size,
+                                    key = { cIdx -> "${rIdx}_${cIdx}_${row.items[cIdx].id}" },
+                                    contentType = { "poster" },
+                                ) { cIdx ->
+                                    val card = row.items[cIdx]
                                     PosterCard(
                                         title = card.title,
                                         posterUrl = card.posterUrl,
