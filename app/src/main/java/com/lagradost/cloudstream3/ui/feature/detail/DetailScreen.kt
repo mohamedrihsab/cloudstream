@@ -54,18 +54,26 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
 import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.AnimeLoadResponse
 import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.CommonActivity.activity
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.Episode
+import com.lagradost.cloudstream3.LiveStreamLoadResponse
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.LoadResponse.Companion.isMovie
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.TorrentLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.USER_AGENT
 import com.lagradost.cloudstream3.mvvm.Resource
+import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.designsystem.components.GlassBottomSheetOverlay
@@ -148,6 +156,7 @@ data class DetailUiState(
     val title: String = "",
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
+    val posterHeaders: Map<String, String> = emptyMap(),
     val plot: String? = null,
     val year: Int? = null,
     val durationMinutes: Int? = null,
@@ -214,7 +223,15 @@ class DetailMviViewModel(
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
             val result = withContext(Dispatchers.IO) {
-                val api = APIHolder.getApiFromNameNull(apiName) ?: return@withContext null
+                var api = APIHolder.getApiFromNameNull(apiName)
+                if (api == null) {
+                    val ctx = CloudStreamApp.context
+                    if (ctx != null) {
+                        runCatching { PluginManager.loadSinglePlugin(ctx, apiName) }
+                        api = APIHolder.getApiFromNameNull(apiName)
+                    }
+                }
+                if (api == null) return@withContext null
                 APIRepository(api).load(url)
             }
             when (result) {
@@ -241,32 +258,92 @@ class DetailMviViewModel(
                                 runTime = data.duration,
                             )
                         )
-                        is TvSeriesLoadResponse -> data.episodes.mapIndexed { idx, ep: Episode ->
-                            val epNum = ep.episode ?: (idx + 1)
-                            val epId = "${parentId}_${ep.season ?: 0}_${epNum}_${ep.data.hashCode()}".hashCode()
+                        is LiveStreamLoadResponse -> listOf(
                             buildResultEpisode(
                                 headerName = data.name,
-                                name = ep.name,
-                                poster = ep.posterUrl ?: data.posterUrl,
-                                episode = epNum,
-                                season = ep.season,
-                                data = ep.data,
+                                name = data.name,
+                                poster = data.posterUrl,
+                                episode = 0,
+                                data = data.dataUrl,
                                 apiName = data.apiName,
-                                id = epId,
-                                index = idx,
-                                rating = ep.score,
-                                description = ep.description,
+                                id = parentId,
+                                index = 0,
+                                rating = data.score,
+                                description = data.plot,
                                 tvType = data.type,
                                 parentId = parentId,
-                                airDate = ep.date,
-                                runTime = ep.runTime,
                             )
+                        )
+                        is TorrentLoadResponse -> listOf(
+                            buildResultEpisode(
+                                headerName = data.name,
+                                name = data.name,
+                                poster = data.posterUrl,
+                                episode = 0,
+                                data = data.torrent ?: data.magnet ?: "",
+                                apiName = data.apiName,
+                                id = parentId,
+                                index = 0,
+                                rating = data.score,
+                                description = data.plot,
+                                tvType = data.type,
+                                parentId = parentId,
+                            )
+                        )
+                        is AnimeLoadResponse -> {
+                            val allAnimeEps = data.episodes.entries.flatMap { (_, list) -> list }
+                            allAnimeEps
+                                .sortedBy { (it.season?.times(10_000) ?: 0) + (it.episode ?: 0) }
+                                .mapIndexed { idx, ep ->
+                                    val epNum = ep.episode ?: (idx + 1)
+                                    val epId = parentId + (ep.season?.times(100_000) ?: 0) + epNum + idx + 1
+                                    buildResultEpisode(
+                                        headerName = data.name,
+                                        name = ep.name,
+                                        poster = ep.posterUrl ?: data.posterUrl,
+                                        episode = epNum,
+                                        season = ep.season,
+                                        data = ep.data,
+                                        apiName = data.apiName,
+                                        id = epId,
+                                        index = idx,
+                                        rating = ep.score,
+                                        description = ep.description,
+                                        tvType = data.type,
+                                        parentId = parentId,
+                                        airDate = ep.date,
+                                        runTime = ep.runTime,
+                                    )
+                                }
                         }
+                        is TvSeriesLoadResponse -> data.episodes
+                            .sortedBy { (it.season?.times(10_000) ?: 0) + (it.episode ?: 0) }
+                            .mapIndexed { idx, ep: Episode ->
+                                val epNum = ep.episode ?: (idx + 1)
+                                val epId = parentId + (ep.season?.times(100_000) ?: 0) + epNum + 1
+                                buildResultEpisode(
+                                    headerName = data.name,
+                                    name = ep.name,
+                                    poster = ep.posterUrl ?: data.posterUrl,
+                                    episode = epNum,
+                                    season = ep.season,
+                                    data = ep.data,
+                                    apiName = data.apiName,
+                                    id = epId,
+                                    index = idx,
+                                    rating = ep.score,
+                                    description = ep.description,
+                                    tvType = data.type,
+                                    parentId = parentId,
+                                    airDate = ep.date,
+                                    runTime = ep.runTime,
+                                )
+                            }
                         else -> emptyList()
                     }
                     resultEpisodes = builtEpisodes
 
-                    val epUis = if (data is TvSeriesLoadResponse) {
+                    val epUis = if (data is TvSeriesLoadResponse || data is AnimeLoadResponse) {
                         builtEpisodes.mapIndexed { idx, ep ->
                             EpisodeUi(
                                 id = "${parentId}_${idx}_${ep.id}",
@@ -320,8 +397,9 @@ class DetailMviViewModel(
                     _state.update {
                         it.copy(
                             title = data.name,
-                            posterUrl = data.posterUrl ?: it.posterUrl,
-                            backdropUrl = data.backgroundPosterUrl ?: data.posterUrl ?: it.backdropUrl,
+                            posterUrl = normalizeImageUrl(data.posterUrl) ?: it.posterUrl,
+                            backdropUrl = normalizeImageUrl(data.backgroundPosterUrl ?: data.posterUrl) ?: it.backdropUrl,
+                            posterHeaders = data.posterHeaders.orEmpty(),
                             plot = data.plot,
                             year = data.year,
                             durationMinutes = data.duration,
@@ -680,10 +758,10 @@ fun DetailScreen(
                         .fillMaxWidth()
                         .height(400.dp),
                 ) {
-                    val heroImageUrl = (state.backdropUrl ?: state.posterUrl)?.takeIf { it.isNotBlank() }
+                    val heroImageUrl = normalizeImageUrl(state.backdropUrl ?: state.posterUrl)
                     if (heroImageUrl != null) {
                         AsyncImage(
-                            model = heroImageUrl,
+                            model = buildHeaderImageRequest(context, heroImageUrl, state.posterHeaders),
                             contentDescription = state.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
@@ -946,9 +1024,10 @@ fun DetailScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.width(74.dp),
                                 ) {
-                                    if (!member.imageUrl.isNullOrBlank()) {
+                                    val castImg = normalizeImageUrl(member.imageUrl)
+                                    if (castImg != null) {
                                         AsyncImage(
-                                            model = member.imageUrl,
+                                            model = buildHeaderImageRequest(context, castImg, state.posterHeaders),
                                             contentDescription = member.name,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
@@ -1037,9 +1116,10 @@ fun DetailScreen(
                                     .fillMaxWidth()
                                     .padding(10.dp),
                             ) {
-                                if (!ep.posterUrl.isNullOrBlank()) {
+                                val epImg = normalizeImageUrl(ep.posterUrl)
+                                if (epImg != null) {
                                     AsyncImage(
-                                        model = ep.posterUrl,
+                                        model = buildHeaderImageRequest(context, epImg, state.posterHeaders),
                                         contentDescription = ep.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
@@ -1351,4 +1431,27 @@ private fun watchStateLabel(type: WatchType): String = when (type) {
     WatchType.ONHOLD -> "On Hold"
     WatchType.DROPPED -> "Dropped"
     WatchType.PLANTOWATCH -> "Plan to Watch"
+}
+
+private fun normalizeImageUrl(raw: String?): String? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    return if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+}
+
+private fun buildHeaderImageRequest(
+    context: android.content.Context,
+    url: String,
+    headers: Map<String, String>,
+): ImageRequest {
+    val netHeaders = NetworkHeaders.Builder().apply {
+        set("User-Agent", USER_AGENT)
+        headers.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) set(k, v)
+        }
+    }.build()
+    return ImageRequest.Builder(context)
+        .data(url)
+        .httpHeaders(netHeaders)
+        .build()
 }

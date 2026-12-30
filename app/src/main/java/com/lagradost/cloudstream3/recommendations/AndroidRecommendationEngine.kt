@@ -498,9 +498,11 @@ object AndroidRecommendationEngine {
         for (cachedRel in taste.cachedRelated) {
             if (cachedRel.url in alreadySeenUrls || cachedRel.id in taste.dismissedIds) continue
             if (cachedRel.type.equals("NSFW", ignoreCase = true) || isNsfwText(cachedRel.title, cachedRel.genres)) continue
+            val cleanTitle = TitleSanitizer.cleanForSearch(cachedRel.title)
+            if (cleanTitle.isEmpty()) continue
             candidatesById[cachedRel.id] = CandidateSeed(
                 itemId = cachedRel.id,
-                title = cachedRel.title,
+                title = cleanTitle,
                 url = cachedRel.url,
                 apiName = cachedRel.apiName,
                 type = cachedRel.type,
@@ -510,7 +512,7 @@ object AndroidRecommendationEngine {
                 language = cachedRel.language,
                 genres = cachedRel.genres,
                 actors = cachedRel.actors,
-                sourceTitle = cachedRel.sourceTitle,
+                sourceTitle = cachedRel.sourceTitle?.let { TitleSanitizer.cleanForSearch(it) },
                 searchResponse = null,
             )
         }
@@ -526,67 +528,100 @@ object AndroidRecommendationEngine {
             onProgress(initialFeed)
         }
 
-        val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
-        var resolvedCount = 0
-        supervisorScope {
-            visibleApis.map { provider ->
-                async(Dispatchers.IO) {
-                    val triples = semaphore.withPermit { fetchProviderCandidates(provider) }
-                    if (triples.isEmpty()) return@async
-                    val snapshotForProgress = synchronized(seedLock) {
-                        var addedAny = false
-                        for ((prov, sectionName, items) in triples) {
-                            for (item in items) {
-                                if (item.type == TvType.NSFW) continue
-                                val inferredGenres = inferGenresFromSection(sectionName)
-                                if (isNsfwText(item.name, inferredGenres) || isNsfwText(sectionName, emptyList())) continue
-                                val id = AndroidTasteStore.candidateId(item)
-                                if (item.url in alreadySeenUrls || id in taste.dismissedIds) continue
-                                if (id !in candidatesById) {
-                                    candidatesById[id] = CandidateSeed(
-                                        itemId = id,
-                                        title = item.name,
-                                        url = item.url,
-                                        apiName = item.apiName,
-                                        type = item.type?.name ?: "Movie",
-                                        posterUrl = item.posterUrl,
-                                        year = null,
-                                        score = item.score?.toDouble(10),
-                                        language = prov.lang.lowercase(Locale.ROOT).ifBlank { "en" },
-                                        genres = inferredGenres,
-                                        actors = emptyList(),
-                                        sourceTitle = null,
-                                        searchResponse = item,
-                                    )
-                                    addedAny = true
-                                }
-                            }
-                        }
-                        resolvedCount++
-                        if (onProgress != null && addedAny && (resolvedCount <= 3 || resolvedCount % 3 == 0)) {
-                            candidatesById.values.toList() to resolvedCount
-                        } else {
-                            null
-                        }
-                    }
-                    if (snapshotForProgress != null && onProgress != null) {
-                        val partialFeed = buildFeedFromSeeds(
-                            taste = taste,
-                            profile = profile,
-                            seeds = snapshotForProgress.first,
-                            usedProviderCount = snapshotForProgress.second,
-                        )
-                        onProgress(partialFeed)
+        // Primary source: TMDB catalog (clean official titles, HD posters, years, genres, ratings, NSFW-free)
+        val tmdbSeeds = TmdbCatalogFetcher.fetchCatalogSeeds(profile) { batch ->
+            val snapshot = synchronized(seedLock) {
+                var addedAny = false
+                for (seed in batch) {
+                    if (seed.itemId in taste.dismissedIds) continue
+                    if (seed.itemId !in candidatesById) {
+                        candidatesById[seed.itemId] = seed
+                        addedAny = true
                     }
                 }
-            }.awaitAll()
+                if (addedAny && onProgress != null) candidatesById.values.toList() else null
+            }
+            if (snapshot != null && onProgress != null) {
+                onProgress(
+                    buildFeedFromSeeds(
+                        taste = taste,
+                        profile = profile,
+                        seeds = snapshot,
+                        usedProviderCount = 1,
+                    )
+                )
+            }
+        }
+
+        var usedSources = if (tmdbSeeds.isNotEmpty()) 1 else 0
+
+        // Fallback to installed extensions only when TMDB is unreachable / returns empty
+        if (tmdbSeeds.isEmpty() && visibleApis.isNotEmpty()) {
+            val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
+            var resolvedCount = 0
+            supervisorScope {
+                visibleApis.map { provider ->
+                    async(Dispatchers.IO) {
+                        val triples = semaphore.withPermit { fetchProviderCandidates(provider) }
+                        if (triples.isEmpty()) return@async
+                        val snapshotForProgress = synchronized(seedLock) {
+                            var addedAny = false
+                            for ((prov, sectionName, items) in triples) {
+                                for (item in items) {
+                                    if (item.type == TvType.NSFW) continue
+                                    val inferredGenres = inferGenresFromSection(sectionName)
+                                    if (isNsfwText(item.name, inferredGenres) || isNsfwText(sectionName, emptyList())) continue
+                                    val id = AndroidTasteStore.candidateId(item)
+                                    if (item.url in alreadySeenUrls || id in taste.dismissedIds) continue
+                                    val cleanTitle = TitleSanitizer.cleanForSearch(item.name)
+                                    if (cleanTitle.isEmpty()) continue
+                                    if (id !in candidatesById) {
+                                        candidatesById[id] = CandidateSeed(
+                                            itemId = id,
+                                            title = cleanTitle,
+                                            url = item.url,
+                                            apiName = item.apiName,
+                                            type = item.type?.name ?: "Movie",
+                                            posterUrl = item.posterUrl,
+                                            year = null,
+                                            score = item.score?.toDouble(10),
+                                            language = prov.lang.lowercase(Locale.ROOT).ifBlank { "en" },
+                                            genres = inferredGenres,
+                                            actors = emptyList(),
+                                            sourceTitle = null,
+                                            searchResponse = item,
+                                        )
+                                        addedAny = true
+                                    }
+                                }
+                            }
+                            resolvedCount++
+                            if (onProgress != null && addedAny && (resolvedCount <= 3 || resolvedCount % 3 == 0)) {
+                                candidatesById.values.toList() to resolvedCount
+                            } else {
+                                null
+                            }
+                        }
+                        if (snapshotForProgress != null && onProgress != null) {
+                            val partialFeed = buildFeedFromSeeds(
+                                taste = taste,
+                                profile = profile,
+                                seeds = snapshotForProgress.first,
+                                usedProviderCount = snapshotForProgress.second,
+                            )
+                            onProgress(partialFeed)
+                        }
+                    }
+                }.awaitAll()
+            }
+            usedSources = visibleApis.size
         }
 
         val feed = buildFeedFromSeeds(
             taste = taste,
             profile = profile,
             seeds = synchronized(seedLock) { candidatesById.values.toList() },
-            usedProviderCount = visibleApis.size,
+            usedProviderCount = usedSources,
         )
         if (feed.allCandidates.isNotEmpty() || visibleApis.isEmpty()) {
             lastCache = CacheEntry(cacheKey, nowMs, feed)

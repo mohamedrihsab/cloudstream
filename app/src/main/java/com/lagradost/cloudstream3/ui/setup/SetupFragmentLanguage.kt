@@ -33,6 +33,7 @@ class SetupFragmentLanguage : BaseFragment<FragmentSetupLanguageBinding>(
     override fun onBindingCreated(binding: FragmentSetupLanguageBinding) {
         // We don't want a crash for all users
         safe {
+            SetupGlassStyler.apply(binding.root)
             val ctx = context ?: return@safe
             val settingsManager = PreferenceManager.getDefaultSharedPreferences(ctx)
 

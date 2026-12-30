@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream3.ui.navigation
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -9,14 +10,18 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,12 +40,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.kyant.backdrop.backdrops.layerBackdrop
-import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.CommonActivity.activity
-import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainActivityScreen
-import com.lagradost.cloudstream3.TvType
-import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.ui.account.AccountSelectActivity2
 import com.lagradost.cloudstream3.ui.designsystem.components.AmbientWash
 import com.lagradost.cloudstream3.ui.designsystem.components.GlassDockWithSearchOrb
@@ -69,7 +70,8 @@ import com.lagradost.cloudstream3.ui.settings.SettingsPlayerScreen
 import com.lagradost.cloudstream3.ui.settings.SettingsUIScreen
 import com.lagradost.cloudstream3.ui.settings.SettingsUpdatesScreen
 import com.lagradost.cloudstream3.ui.settings.extensions.ExtensionsScreen
-import com.lagradost.cloudstream3.utils.AppContextUtils.loadSearchResult
+import com.lagradost.cloudstream3.utils.ProviderPopupBlocker
+import com.mihon.presentation.LocalBackPress
 
 /**
  * Single cohesive Jetpack Compose root for the CloudStream phone experience.
@@ -82,6 +84,7 @@ fun CloudStreamPhoneApp() {
     val appContext = context.applicationContext
     remember(appContext) {
         GlassThemeStore.init(appContext)
+        ProviderPopupBlocker.init(appContext)
         true
     }
 
@@ -258,18 +261,22 @@ fun CloudStreamPhoneApp() {
                         }
 
                         composable<AppRoute.Extensions> {
-                            ExtensionsScreen.Content()
+                            GlassSubScreenContainer(onBack = { navController.popBackStack() }) {
+                                ExtensionsScreen.Content()
+                            }
                         }
 
                         composable<AppRoute.SettingsSub> { entry ->
                             val args = entry.toRoute<AppRoute.SettingsSub>()
-                            when (args.sectionId) {
-                                SettingsSectionIds.GENERAL -> SettingsGeneralScreen.Content()
-                                SettingsSectionIds.PLAYER -> SettingsPlayerScreen.Content()
-                                SettingsSectionIds.UI -> SettingsUIScreen.Content()
-                                SettingsSectionIds.UPDATES -> SettingsUpdatesScreen.Content()
-                                SettingsSectionIds.ACCOUNT -> SettingsAccountScreen.Content()
-                                else -> SettingsGeneralScreen.Content()
+                            GlassSubScreenContainer(onBack = { navController.popBackStack() }) {
+                                when (args.sectionId) {
+                                    SettingsSectionIds.GENERAL -> SettingsGeneralScreen.Content()
+                                    SettingsSectionIds.PLAYER -> SettingsPlayerScreen.Content()
+                                    SettingsSectionIds.UI -> SettingsUIScreen.Content()
+                                    SettingsSectionIds.UPDATES -> SettingsUpdatesScreen.Content()
+                                    SettingsSectionIds.ACCOUNT -> SettingsAccountScreen.Content()
+                                    else -> SettingsGeneralScreen.Content()
+                                }
                             }
                         }
 
@@ -321,13 +328,33 @@ fun CloudStreamPhoneApp() {
 
             val isShellVisible by com.lagradost.cloudstream3.MainActivity.isComposeShellVisible.collectAsStateWithLifecycle()
             val themeConfig = com.lagradost.cloudstream3.ui.designsystem.theme.LocalGlassThemeConfig.current
+            var lastHomeBackMs by remember { mutableLongStateOf(0L) }
 
-            // Prevent Back on Home from popping the hidden legacy XML NavHost back to initial Setup screens,
-            // while NEVER intercepting Back when a legacy Fragment such as GeneratorPlayer is on top.
+            val isHomeDest = destName.endsWith(".Home") || destName == "Home"
+            val isSecondaryTabDest = destName.endsWith(".Library") ||
+                destName.endsWith(".Downloads") ||
+                destName.endsWith(".Settings")
+
+            // Prevent Back from popping the hidden legacy XML NavHost back to initial Setup screens
+            // or closing the app unexpectedly, while NEVER intercepting Back when a legacy Fragment
+            // such as GeneratorPlayer is on top.
             androidx.activity.compose.BackHandler(
-                enabled = isShellVisible && !searchOpen && destName.contains("Home"),
+                enabled = isShellVisible && !searchOpen && (isHomeDest || isSecondaryTabDest),
             ) {
-                activity?.finish()
+                if (isSecondaryTabDest) {
+                    navController.navigate(AppRoute.Home) {
+                        popUpTo(AppRoute.Home) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                } else {
+                    val now = System.currentTimeMillis()
+                    if (now - lastHomeBackMs < 2_000L) {
+                        activity?.finish()
+                    } else {
+                        lastHomeBackMs = now
+                        Toast.makeText(context, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
 
             // Floating iOS 26 Capsule Dock + Detached Search Orb
@@ -378,6 +405,51 @@ fun CloudStreamPhoneApp() {
 
             // Preserved App Update dialog overlay
             MainActivityScreen.GithubView()
+        }
+    }
+}
+
+/**
+ * Wraps legacy PreferenceScaffold / ExtensionsScreen destinations so they inherit the
+ * active Liquid Glass ambient backdrop, safe system bar insets, synced translucent
+ * MaterialTheme colors, and a working top-bar back button.
+ */
+@Composable
+private fun GlassSubScreenContainer(
+    onBack: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val tokens = LocalGlassTokens.current
+    val baseScheme = MaterialTheme.colorScheme
+    val glassScheme = remember(baseScheme, tokens) {
+        baseScheme.copy(
+            background = Color.Transparent,
+            surface = tokens.glassHeavy.copy(alpha = 0.55f),
+            surfaceContainerLowest = tokens.background.copy(alpha = 0.45f),
+            surfaceContainerLow = tokens.backgroundElevated.copy(alpha = 0.55f),
+            surfaceContainer = tokens.backgroundElevated.copy(alpha = 0.72f),
+            surfaceContainerHigh = tokens.backgroundElevated.copy(alpha = 0.86f),
+            surfaceContainerHighest = tokens.backgroundElevated.copy(alpha = 0.94f),
+            surfaceVariant = tokens.glassFillTop.copy(alpha = 0.65f),
+            onBackground = tokens.foreground,
+            onSurface = tokens.foreground,
+            onSurfaceVariant = tokens.foregroundMuted,
+            primary = tokens.accent,
+            onPrimary = tokens.onAccent,
+            outlineVariant = tokens.rimMid,
+        )
+    }
+    CompositionLocalProvider(LocalBackPress provides onBack) {
+        MaterialTheme(colorScheme = glassScheme) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(tokens.background.copy(alpha = if (tokens.isLight) 0.35f else 0.42f))
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
+                content()
+            }
         }
     }
 }

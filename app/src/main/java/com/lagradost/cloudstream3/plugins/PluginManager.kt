@@ -593,6 +593,10 @@ object PluginManager {
     internal suspend fun loadPlugin(context: Context, file: File, data: PluginData): Boolean {
         val fileName = file.nameWithoutExtension
         val filePath = file.absolutePath
+        if (!file.exists() || file.length() <= 0L) {
+            Log.w(TAG, "Plugin file missing or empty: $filePath")
+            return false
+        }
         synchronized(plugins) {
             if (plugins.containsKey(filePath)) {
                 Log.i(TAG, "Plugin at $filePath is already loaded; skipping duplicate load")
@@ -602,12 +606,16 @@ object PluginManager {
         currentlyLoading = fileName
         Log.i(TAG, "Loading plugin: $data")
 
+        var registeredLoader: PathClassLoader? = null
+        var registeredUrlKey: String? = null
+        var registeredInMaps = false
+
         return try {
             // In case of Android 14+ then
             try {
-                // Set the file as read-only and log if it fails
-                if (!file.setReadOnly()) {
-                    Log.e(TAG, "Failed to set read-only on plugin file: ${file.name}")
+                // Only mark writable files as read-only to avoid noisy errors on already-RO files
+                if (file.canWrite() && !file.setReadOnly()) {
+                    Log.w(TAG, "Failed to set read-only on plugin file: ${file.name}")
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to set dex as read-only")
@@ -615,6 +623,7 @@ object PluginManager {
             }
 
             val loader = PathClassLoader(filePath, context.classLoader)
+            registeredLoader = loader
             var manifest: BasePlugin.Manifest
             loader.getResourceAsStream("manifest.json").use { stream ->
                 if (stream == null) {
@@ -665,6 +674,7 @@ object PluginManager {
                     context.resources.configuration
                 )
             }
+            registeredUrlKey = data.url ?: filePath
             synchronized(plugins) {
                 plugins[filePath] = pluginInstance
             }
@@ -672,8 +682,9 @@ object PluginManager {
                 classLoaders[loader] = pluginInstance
             }
             synchronized(urlPlugins) {
-                urlPlugins[data.url ?: filePath] = pluginInstance
+                urlPlugins[registeredUrlKey!!] = pluginInstance
             }
+            registeredInMaps = true
             if (pluginInstance is Plugin) {
                 pluginInstance.load(context)
             } else {
@@ -683,6 +694,11 @@ object PluginManager {
             currentlyLoading = null
             true
         } catch (e: Throwable) {
+            if (registeredInMaps) {
+                synchronized(plugins) { plugins.remove(filePath) }
+                registeredLoader?.let { l -> synchronized(classLoaders) { classLoaders.remove(l) } }
+                registeredUrlKey?.let { u -> synchronized(urlPlugins) { urlPlugins.remove(u) } }
+            }
             Log.e(TAG, "Failed to load $file: ${Log.getStackTraceString(e)}")
             showToast(
                 // context.getActivity(), // we are not always on the main thread

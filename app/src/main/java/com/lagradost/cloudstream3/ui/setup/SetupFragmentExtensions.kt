@@ -72,6 +72,7 @@ class SetupFragmentExtensions : BaseFragment<FragmentSetupExtensionsBinding>(
         val isSetup = arguments?.getBoolean(SETUP_EXTENSION_BUNDLE_IS_SETUP) ?: false
 
         safe {
+            SetupGlassStyler.apply(binding.root)
             setRepositories()
             binding.apply {
                 if (!isSetup) {

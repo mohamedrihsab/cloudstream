@@ -115,7 +115,8 @@ class HomeMviViewModel(
             HomeEvent.RefreshForYou -> loadForYou(forceRefresh = true)
             is HomeEvent.OpenDetail -> {
                 if (_state.value.mode == HomeFeedMode.ForYou) {
-                    _effects.trySend(HomeEffect.OpenSearchWithQuery(event.card.title))
+                    val cleanTitle = com.lagradost.cloudstream3.recommendations.TitleSanitizer.cleanForSearch(event.card.title)
+                    _effects.trySend(HomeEffect.OpenSearchWithQuery(cleanTitle))
                 } else {
                     _effects.trySend(
                         HomeEffect.NavigateToDetail(
@@ -129,7 +130,8 @@ class HomeMviViewModel(
             }
             is HomeEvent.QuickPlay -> {
                 if (_state.value.mode == HomeFeedMode.ForYou) {
-                    _effects.trySend(HomeEffect.OpenSearchWithQuery(event.card.title))
+                    val cleanTitle = com.lagradost.cloudstream3.recommendations.TitleSanitizer.cleanForSearch(event.card.title)
+                    _effects.trySend(HomeEffect.OpenSearchWithQuery(cleanTitle))
                 } else {
                     _effects.trySend(
                         HomeEffect.NavigateToDetail(

@@ -101,4 +101,102 @@ class AndroidStabilityAndThemeTest {
         assertEquals(topPickTitles.size, topPickTitles.toSet().size)
         assertEquals(3, topPickTitles.size)
     }
+
+    @Test
+    fun titleSanitizerCleansNoisyProviderTitlesAndPreservesCleanOnes() {
+        val sanitizer = com.lagradost.cloudstream3.recommendations.TitleSanitizer
+        assertEquals("Mayan", sanitizer.cleanForSearch("Mayan * Chapter - 1"))
+        assertEquals("Harry Potter", sanitizer.cleanForSearch("Harry Potter • S1"))
+        assertEquals(
+            "Avengers: Infinity War",
+            sanitizer.cleanForSearch("Avengers: Infinity War - (Hindi Dub) HVEC MKV 1080p"),
+        )
+        assertEquals("Dune: Part Two", sanitizer.cleanForSearch("Dune: Part Two"))
+        assertEquals("Interstellar", sanitizer.cleanForSearch("Interstellar (2014) 4K HDR"))
+        assertEquals("", sanitizer.cleanForSearch("   "))
+    }
+
+    @Test
+    fun tmdbParserFiltersAdultAndBuildsCleanMetadata() {
+        val sampleJson = """
+            {
+              "results": [
+                {
+                  "id": 157336,
+                  "media_type": "movie",
+                  "title": "Interstellar",
+                  "poster_path": "/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg",
+                  "release_date": "2014-11-05",
+                  "vote_average": 8.4,
+                  "original_language": "en",
+                  "genre_ids": [12, 18, 878],
+                  "adult": false
+                },
+                {
+                  "id": 31910,
+                  "media_type": "tv",
+                  "name": "Naruto Shippuden",
+                  "poster_path": "/kV27j3Nz4d5z8u6mN3EJw9RiLg2.jpg",
+                  "first_air_date": "2007-02-15",
+                  "vote_average": 8.6,
+                  "original_language": "ja",
+                  "genre_ids": [16, 10759],
+                  "adult": false
+                },
+                {
+                  "id": 999,
+                  "media_type": "movie",
+                  "title": "Blocked Adult Item",
+                  "poster_path": "/bad.jpg",
+                  "release_date": "2024-01-01",
+                  "adult": true
+                },
+                {
+                  "id": 1234,
+                  "media_type": "person",
+                  "name": "Some Actor"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = com.lagradost.cloudstream3.recommendations.TmdbCatalogFetcher.parseTmdbResponse(sampleJson, null)
+        assertEquals(2, parsed.size)
+
+        val movie = parsed[0]
+        assertEquals("Interstellar", movie.title)
+        assertEquals("TMDB", movie.apiName)
+        assertEquals("Movie", movie.type)
+        assertEquals(2014, movie.year)
+        assertEquals("https://image.tmdb.org/t/p/w500/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg", movie.posterUrl)
+        assertEquals(listOf("Adventure", "Drama", "Sci-Fi"), movie.genres)
+
+        val anime = parsed[1]
+        assertEquals("Naruto Shippuden", anime.title)
+        assertEquals("Anime", anime.type)
+        assertEquals(2007, anime.year)
+    }
+
+    @Test
+    fun popupBlockerIdentifiesThirdPartyPluginFramesOnly() {
+        val blocker = com.lagradost.cloudstream3.utils.ProviderPopupBlocker
+        assertFalse(
+            blocker.isPluginStackTrace(
+                listOf(
+                    "com.lagradost.cloudstream3.utils.ProviderPopupBlocker",
+                    "com.lagradost.cloudstream3.CommonActivity",
+                    "com.lagradost.cloudstream3.ui.home.HomeFragment",
+                ),
+            ),
+        )
+        assertTrue(
+            blocker.isPluginStackTrace(
+                listOf(
+                    "com.lagradost.cloudstream3.utils.ProviderPopupBlocker",
+                    "com.lagradost.cloudstream3.CommonActivity",
+                    "com.phisher98.SomeProvider",
+                ),
+            ),
+        )
+    }
 }

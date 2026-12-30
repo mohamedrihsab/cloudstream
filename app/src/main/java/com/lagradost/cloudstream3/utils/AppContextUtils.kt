@@ -593,6 +593,9 @@ object AppContextUtils {
         fallbackWebview: Boolean = false,
         fragment: Fragment? = null,
     ) = (this.getActivity() ?: activity)?.runOnUiThread {
+        if (ProviderPopupBlocker.shouldBlockCall(this, "openBrowser: $url")) {
+            return@runOnUiThread
+        }
         try {
             val intent = Intent(Intent.ACTION_VIEW)
             intent.data = url.toUri()

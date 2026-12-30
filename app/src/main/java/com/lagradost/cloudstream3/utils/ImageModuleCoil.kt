@@ -58,7 +58,26 @@ object ImageLoader {
             /** Pass interceptors with care, unnecessary passing tokens to servers
             or image hosting services causes unauthorized exceptions **/
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { buildDefaultClient(context) }))
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = {
+                            buildDefaultClient(context)
+                                .newBuilder()
+                                .addInterceptor { chain ->
+                                    val req = chain.request()
+                                    val builder = req.newBuilder()
+                                    if (req.header("User-Agent").isNullOrBlank()) {
+                                        builder.header("User-Agent", USER_AGENT)
+                                    }
+                                    if (req.header("Accept").isNullOrBlank()) {
+                                        builder.header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                                    }
+                                    chain.proceed(builder.build())
+                                }
+                                .build()
+                        }
+                    )
+                )
                 if (isBrokenHardware) {
                     add(BitmapFactoryDecoder.Factory())
                 } // sw decoder

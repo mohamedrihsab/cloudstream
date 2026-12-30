@@ -1729,6 +1729,12 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                     this.composeView.isVisible = isShellDest
                 }
                 isComposeShellVisible.value = isShellDest
+                if (isShellDest) {
+                    if (resources.configuration.smallestScreenWidthDp < 600) {
+                        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    }
+                    safe { with(com.lagradost.cloudstream3.utils.UIHelper) { this@MainActivity.showSystemUI() } }
+                }
                 detachBackPressedCallback("MainActivity")
             } else if (navDestination.matchDestination(R.id.navigation_home)) {
                 attachBackPressedCallback("MainActivity") {

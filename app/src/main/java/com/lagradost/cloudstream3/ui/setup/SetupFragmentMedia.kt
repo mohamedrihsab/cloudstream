@@ -24,6 +24,7 @@ class SetupFragmentMedia : BaseFragment<FragmentSetupMediaBinding>(
 
     override fun onBindingCreated(binding: FragmentSetupMediaBinding) {
         safe {
+            SetupGlassStyler.apply(binding.root)
             val ctx = context ?: return@safe
             val settingsManager = PreferenceManager.getDefaultSharedPreferences(ctx)
             val prefKey = getString(R.string.prefer_media_type_key)

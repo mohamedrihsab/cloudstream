@@ -23,6 +23,7 @@ class SetupFragmentLayout : BaseFragment<FragmentSetupLayoutBinding>(
 
     override fun onBindingCreated(binding: FragmentSetupLayoutBinding) {
         safe {
+            SetupGlassStyler.apply(binding.root)
             val ctx = context ?: return@safe
 
             val settingsManager = PreferenceManager.getDefaultSharedPreferences(ctx)

@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +55,7 @@ import com.lagradost.cloudstream3.ui.designsystem.theme.GlassThemeStore
 import com.lagradost.cloudstream3.ui.designsystem.theme.LocalGlassTokens
 import com.lagradost.cloudstream3.ui.designsystem.theme.SeasonalSnow
 import com.lagradost.cloudstream3.ui.navigation.SettingsSectionIds
+import com.lagradost.cloudstream3.utils.ProviderPopupBlocker
 
 /**
  * Pure Compose Liquid Glass Settings Hub.
@@ -67,8 +69,14 @@ fun SettingsHubScreen(
     onOpenSection: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val tokens = LocalGlassTokens.current
     val themeConfig by GlassThemeStore.config.collectAsState()
+    remember(context) {
+        ProviderPopupBlocker.init(context)
+        true
+    }
+    val blockPopups by ProviderPopupBlocker.enabled.collectAsState()
 
     LazyColumn(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 116.dp),
@@ -280,6 +288,46 @@ fun SettingsHubScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Provider Pop-up Blocker Card
+        item(key = "popup_blocker") {
+            GlassCard(
+                shape = GlassShapes.CardLarge,
+                elevated = true,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { ProviderPopupBlocker.setEnabled(context, !blockPopups) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Block provider pop-ups",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.foreground,
+                        )
+                        Text(
+                            text = "Suppress pop-ups and redirects from extensions",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.foregroundMuted,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = blockPopups,
+                        onCheckedChange = { ProviderPopupBlocker.setEnabled(context, it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = tokens.onAccent,
+                            checkedTrackColor = tokens.accent,
+                        ),
+                    )
                 }
             }
         }
