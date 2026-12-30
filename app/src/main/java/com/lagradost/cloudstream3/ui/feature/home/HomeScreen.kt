@@ -96,14 +96,21 @@ fun HomeScreen(
                     item(key = "hero_${mode.name}") {
                         HeroBanner(
                             title = activeHero.title,
-                            meta = listOfNotNull(
-                                activeHero.year?.toString(),
-                                activeHero.typeLabel.ifBlank { null },
-                                activeHero.apiName.ifBlank { null },
-                            ).joinToString(" · "),
+                            meta = if (mode == HomeFeedMode.ForYou) {
+                                listOfNotNull(
+                                    activeHero.year?.toString(),
+                                    activeHero.typeLabel.ifBlank { null },
+                                ).joinToString(" · ")
+                            } else {
+                                listOfNotNull(
+                                    activeHero.year?.toString(),
+                                    activeHero.typeLabel.ifBlank { null },
+                                    activeHero.apiName.ifBlank { null },
+                                ).joinToString(" · ")
+                            },
                             posterUrl = activeHero.posterUrl,
-                            primaryActionLabel = stringResource(R.string.play_movie_button),
-                            secondaryActionLabel = stringResource(R.string.home_info),
+                            primaryActionLabel = if (mode == HomeFeedMode.ForYou) "Search sources" else stringResource(R.string.play_movie_button),
+                            secondaryActionLabel = if (mode == HomeFeedMode.ForYou) "Find title" else stringResource(R.string.home_info),
                             onPrimaryClick = { onEvent(HomeEvent.QuickPlay(activeHero)) },
                             onSecondaryClick = { onEvent(HomeEvent.OpenDetail(activeHero)) },
                             topChipContent = {

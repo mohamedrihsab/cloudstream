@@ -114,24 +114,32 @@ class HomeMviViewModel(
             }
             HomeEvent.RefreshForYou -> loadForYou(forceRefresh = true)
             is HomeEvent.OpenDetail -> {
-                _effects.trySend(
-                    HomeEffect.NavigateToDetail(
-                        apiName = event.card.apiName,
-                        url = event.card.url,
-                        title = event.card.title,
-                        posterUrl = event.card.posterUrl,
+                if (_state.value.mode == HomeFeedMode.ForYou) {
+                    _effects.trySend(HomeEffect.OpenSearchWithQuery(event.card.title))
+                } else {
+                    _effects.trySend(
+                        HomeEffect.NavigateToDetail(
+                            apiName = event.card.apiName,
+                            url = event.card.url,
+                            title = event.card.title,
+                            posterUrl = event.card.posterUrl,
+                        )
                     )
-                )
+                }
             }
             is HomeEvent.QuickPlay -> {
-                _effects.trySend(
-                    HomeEffect.NavigateToDetail(
-                        apiName = event.card.apiName,
-                        url = event.card.url,
-                        title = event.card.title,
-                        posterUrl = event.card.posterUrl,
+                if (_state.value.mode == HomeFeedMode.ForYou) {
+                    _effects.trySend(HomeEffect.OpenSearchWithQuery(event.card.title))
+                } else {
+                    _effects.trySend(
+                        HomeEffect.NavigateToDetail(
+                            apiName = event.card.apiName,
+                            url = event.card.url,
+                            title = event.card.title,
+                            posterUrl = event.card.posterUrl,
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -289,7 +297,21 @@ class HomeMviViewModel(
             _state.update { it.copy(forYouLoading = true) }
             val feed = withContext(Dispatchers.IO) {
                 runCatching {
-                    AndroidRecommendationEngine.generateFeed(appContext, forceRefresh = forceRefresh)
+                    AndroidRecommendationEngine.generateFeed(
+                        context = appContext,
+                        forceRefresh = forceRefresh,
+                        onProgress = { partialFeed ->
+                            _state.update { current ->
+                                val (hero, rows) = buildForYouPresentation(partialFeed, current.forYouCategory)
+                                current.copy(
+                                    forYouLoading = false,
+                                    forYouFeed = partialFeed,
+                                    forYouHero = hero,
+                                    forYouRows = rows,
+                                )
+                            }
+                        },
+                    )
                 }.getOrNull()
             }
             _state.update { current ->
@@ -342,10 +364,10 @@ class HomeMviViewModel(
 
     private fun sectionKindTitle(kind: RecommendationSectionKind): String = when (kind) {
         RecommendationSectionKind.Popular -> "Trending right now"
-        RecommendationSectionKind.TopPicks -> "Picked for your evening"
+        RecommendationSectionKind.TopPicks -> "Picked for you"
         is RecommendationSectionKind.BecauseViewed -> kind.anchorTitle?.let { "Because you watched $it" } ?: "Because you watched"
         is RecommendationSectionKind.MoreGenre -> "More in ${kind.genre}"
-        is RecommendationSectionKind.ProviderHighlights -> "Highlights from ${kind.providerName}"
+        is RecommendationSectionKind.ProviderHighlights -> "Discover more"
     }
 
     private fun SearchResponse.toCardUi(): MediaCardUi = MediaCardUi(
@@ -362,9 +384,9 @@ class HomeMviViewModel(
         id = "rec_${itemId}",
         title = title,
         url = url,
-        apiName = apiName,
+        apiName = "",
         posterUrl = posterUrl,
-        subtitle = listOfNotNull(year?.toString(), apiName).joinToString(" · "),
+        subtitle = listOfNotNull(year?.toString(), type.takeIf { it.isNotBlank() }).joinToString(" · "),
         badgeText = "${matchPercent}%",
         year = year,
         typeLabel = type,

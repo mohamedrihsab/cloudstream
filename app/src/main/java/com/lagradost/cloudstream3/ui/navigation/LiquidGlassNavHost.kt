@@ -178,6 +178,10 @@ fun CloudStreamPhoneApp() {
                                                 ),
                                             )
                                         }
+                                        is HomeEffect.OpenSearchWithQuery -> {
+                                            searchVm.openWithQuery(effect.query)
+                                            searchOpen = true
+                                        }
                                         is HomeEffect.OpenToast -> Unit
                                     }
                                 }
@@ -293,7 +297,17 @@ fun CloudStreamPhoneApp() {
                                 onToggleBookmark = vm::toggleBookmark,
                                 onSetWatchState = vm::setWatchState,
                                 onPlay = vm::playDirectly,
-                                onDownload = vm::downloadEpisode,
+                                onDownload = vm::requestDownloadStreams,
+                                onConfirmDownloadStream = vm::confirmDownloadStream,
+                                onDismissDownloadPicker = vm::dismissDownloadPicker,
+                                onDismissDownloadConfirmation = vm::dismissDownloadConfirmation,
+                                onOpenDownloads = {
+                                    navController.navigate(AppRoute.Downloads) {
+                                        popUpTo(AppRoute.Home) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
                                 onSelectSeason = vm::selectSeason,
                                 onOpenSearch = { searchOpen = true },
                                 onOpenRecommendation = { card ->

@@ -267,7 +267,7 @@ class AndroidRecommendationTest {
             val providerRails = feed.sections.filter {
                 it.kind is com.lagradost.cloudstream3.recommendations.RecommendationSectionKind.ProviderHighlights
             }
-            assertEquals(6, providerRails.size)
+            assertEquals(0, providerRails.size)
             val topPicksProviders = feed.sections.first().items.map { it.apiName }.toSet()
             assertEquals(6, topPicksProviders.size)
         } finally {

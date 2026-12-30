@@ -332,7 +332,15 @@ object AndroidRecommendationEngine {
         scored: List<RecommendationCandidate>,
         profile: ComputedTasteProfile,
     ): ImmutableList<RecommendationSection> {
-        val topPicks = diversifyTopPicks(scored, limit = 30)
+        // Deduplicate identical titles across providers, keeping the highest-scored / postered entry
+        val uniqueByTitle = scored
+            .sortedWith(
+                compareByDescending<RecommendationCandidate> { !it.posterUrl.isNullOrBlank() }
+                    .thenByDescending { it.matchScore },
+            )
+            .distinctBy { it.title.trim().lowercase(Locale.ROOT) }
+
+        val topPicks = diversifyTopPicks(uniqueByTitle, limit = 30)
         return buildList {
             if (topPicks.isNotEmpty()) {
                 add(
@@ -344,7 +352,7 @@ object AndroidRecommendationEngine {
                 )
             }
 
-            val becauseYouWatched = scored
+            val becauseYouWatched = uniqueByTitle
                 .filter { !it.sourceTitle.isNullOrBlank() }
                 .sortedByDescending { it.matchScore }
                 .take(18)
@@ -359,11 +367,11 @@ object AndroidRecommendationEngine {
                 )
             }
 
-            profile.topGenres.take(3).forEach { topGenre ->
-                val genreItems = scored
+            profile.topGenres.take(5).forEach { topGenre ->
+                val genreItems = uniqueByTitle
                     .filter { cand -> cand.genres.any { it.equals(topGenre.label, ignoreCase = true) } }
                     .sortedByDescending { it.matchScore }
-                    .take(16)
+                    .take(18)
                 if (genreItems.size >= 2) {
                     add(
                         RecommendationSection(
@@ -375,21 +383,36 @@ object AndroidRecommendationEngine {
                 }
             }
 
-            val byProvider = scored
-                .groupBy { it.apiName }
-                .entries
-                .sortedByDescending { it.value.size }
-                .take(6)
-            for ((provName, list) in byProvider) {
-                if (list.size >= 2 && size < 12) {
-                    add(
-                        RecommendationSection(
-                            key = "provider_${provName.lowercase(Locale.ROOT)}",
-                            kind = RecommendationSectionKind.ProviderHighlights(provName),
-                            items = list.sortedByDescending { it.matchScore }.take(14).toImmutableList(),
-                        )
+            // Fill out discovery rows by content type (no provider-grouped rails)
+            val movies = uniqueByTitle.filter { it.category == ForYouCategory.Movies }.take(18)
+            if (movies.size >= 3 && none { it.key == "genre_movies" }) {
+                add(
+                    RecommendationSection(
+                        key = "type_movies",
+                        kind = RecommendationSectionKind.MoreGenre("Movies"),
+                        items = movies.toImmutableList(),
                     )
-                }
+                )
+            }
+            val series = uniqueByTitle.filter { it.category == ForYouCategory.Series }.take(18)
+            if (series.size >= 3 && none { it.key == "genre_series" }) {
+                add(
+                    RecommendationSection(
+                        key = "type_series",
+                        kind = RecommendationSectionKind.MoreGenre("Series"),
+                        items = series.toImmutableList(),
+                    )
+                )
+            }
+            val anime = uniqueByTitle.filter { it.category == ForYouCategory.Anime }.take(18)
+            if (anime.size >= 3 && none { it.key == "genre_anime" }) {
+                add(
+                    RecommendationSection(
+                        key = "type_anime",
+                        kind = RecommendationSectionKind.MoreGenre("Anime"),
+                        items = anime.toImmutableList(),
+                    )
+                )
             }
         }.toImmutableList()
     }
@@ -400,9 +423,10 @@ object AndroidRecommendationEngine {
         val feed: RecommendationFeed,
     )
 
-    private const val CACHE_TTL_MS = 5 * 60 * 1000L
-    private const val MAX_PROVIDERS_TO_SAMPLE = 16
-    private const val MAX_CONCURRENT_PROVIDERS = 6
+    private const val CACHE_TTL_MS = 15 * 60 * 1000L
+    private const val MAX_PROVIDERS_TO_SAMPLE = 12
+    private const val MAX_CONCURRENT_PROVIDERS = 10
+    private const val PROVIDER_TAB_TIMEOUT_MS = 2500L
 
     @Volatile
     private var lastCache: CacheEntry? = null
@@ -415,6 +439,7 @@ object AndroidRecommendationEngine {
         context: Context,
         forceRefresh: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
+        onProgress: ((RecommendationFeed) -> Unit)? = null,
     ): RecommendationFeed = withContext(Dispatchers.IO) {
         val tasteStore = AndroidTasteStore.getInstance(context)
         val taste = tasteStore.snapshot.value
@@ -459,79 +484,108 @@ object AndroidRecommendationEngine {
             append(taste.dismissedIds.size).append('|')
             append(taste.mutedGenres.hashCode())
         }
-        if (!forceRefresh) {
-            val cached = lastCache
-            if (cached != null && cached.key == cacheKey && (nowMs - cached.timestampMs) in 0L..CACHE_TTL_MS) {
-                return@withContext cached.feed
-            }
+        val cached = lastCache
+        if (!forceRefresh && cached != null && cached.key == cacheKey && (nowMs - cached.timestampMs) in 0L..CACHE_TTL_MS) {
+            return@withContext cached.feed
         }
 
         val profile = buildTasteProfile(taste, bookmarks, searchQueries, nowMs = nowMs)
-
         val alreadySeenUrls = bookmarks.mapTo(hashSetOf()) { it.url }
 
-        val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
-        val fetchedLists = supervisorScope {
-            visibleApis.map { provider ->
-                async(Dispatchers.IO) {
-                    semaphore.withPermit { fetchProviderCandidates(provider) }
-                }
-            }.awaitAll().flatten()
-        }
-
         val candidatesById = LinkedHashMap<String, CandidateSeed>()
+        val seedLock = Any()
 
-        for (cached in taste.cachedRelated) {
-            if (cached.url in alreadySeenUrls || cached.id in taste.dismissedIds) continue
-            if (cached.type.equals("NSFW", ignoreCase = true) || isNsfwText(cached.title, cached.genres)) continue
-            candidatesById[cached.id] = CandidateSeed(
-                itemId = cached.id,
-                title = cached.title,
-                url = cached.url,
-                apiName = cached.apiName,
-                type = cached.type,
-                posterUrl = cached.posterUrl,
-                year = cached.year,
-                score = cached.score,
-                language = cached.language,
-                genres = cached.genres,
-                actors = cached.actors,
-                sourceTitle = cached.sourceTitle,
+        for (cachedRel in taste.cachedRelated) {
+            if (cachedRel.url in alreadySeenUrls || cachedRel.id in taste.dismissedIds) continue
+            if (cachedRel.type.equals("NSFW", ignoreCase = true) || isNsfwText(cachedRel.title, cachedRel.genres)) continue
+            candidatesById[cachedRel.id] = CandidateSeed(
+                itemId = cachedRel.id,
+                title = cachedRel.title,
+                url = cachedRel.url,
+                apiName = cachedRel.apiName,
+                type = cachedRel.type,
+                posterUrl = cachedRel.posterUrl,
+                year = cachedRel.year,
+                score = cachedRel.score,
+                language = cachedRel.language,
+                genres = cachedRel.genres,
+                actors = cachedRel.actors,
+                sourceTitle = cachedRel.sourceTitle,
                 searchResponse = null,
             )
         }
 
-        for ((provider, sectionName, items) in fetchedLists) {
-            for (item in items) {
-                if (item.type == TvType.NSFW) continue
-                val inferredGenres = inferGenresFromSection(sectionName)
-                if (isNsfwText(item.name, inferredGenres) || isNsfwText(sectionName, emptyList())) continue
-                val id = AndroidTasteStore.candidateId(item)
-                if (item.url in alreadySeenUrls || id in taste.dismissedIds) continue
-                if (id !in candidatesById) {
-                    candidatesById[id] = CandidateSeed(
-                        itemId = id,
-                        title = item.name,
-                        url = item.url,
-                        apiName = item.apiName,
-                        type = item.type?.name ?: "Movie",
-                        posterUrl = item.posterUrl,
-                        year = null,
-                        score = item.score?.toDouble(10),
-                        language = provider.lang.lowercase(Locale.ROOT).ifBlank { "en" },
-                        genres = inferredGenres,
-                        actors = emptyList(),
-                        sourceTitle = null,
-                        searchResponse = item,
-                    )
+        // Emit cached related items immediately if available so the user sees content instantly
+        if (onProgress != null && candidatesById.isNotEmpty()) {
+            val initialFeed = buildFeedFromSeeds(
+                taste = taste,
+                profile = profile,
+                seeds = candidatesById.values.toList(),
+                usedProviderCount = 0,
+            )
+            onProgress(initialFeed)
+        }
+
+        val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
+        var resolvedCount = 0
+        supervisorScope {
+            visibleApis.map { provider ->
+                async(Dispatchers.IO) {
+                    val triples = semaphore.withPermit { fetchProviderCandidates(provider) }
+                    if (triples.isEmpty()) return@async
+                    val snapshotForProgress = synchronized(seedLock) {
+                        var addedAny = false
+                        for ((prov, sectionName, items) in triples) {
+                            for (item in items) {
+                                if (item.type == TvType.NSFW) continue
+                                val inferredGenres = inferGenresFromSection(sectionName)
+                                if (isNsfwText(item.name, inferredGenres) || isNsfwText(sectionName, emptyList())) continue
+                                val id = AndroidTasteStore.candidateId(item)
+                                if (item.url in alreadySeenUrls || id in taste.dismissedIds) continue
+                                if (id !in candidatesById) {
+                                    candidatesById[id] = CandidateSeed(
+                                        itemId = id,
+                                        title = item.name,
+                                        url = item.url,
+                                        apiName = item.apiName,
+                                        type = item.type?.name ?: "Movie",
+                                        posterUrl = item.posterUrl,
+                                        year = null,
+                                        score = item.score?.toDouble(10),
+                                        language = prov.lang.lowercase(Locale.ROOT).ifBlank { "en" },
+                                        genres = inferredGenres,
+                                        actors = emptyList(),
+                                        sourceTitle = null,
+                                        searchResponse = item,
+                                    )
+                                    addedAny = true
+                                }
+                            }
+                        }
+                        resolvedCount++
+                        if (onProgress != null && addedAny && (resolvedCount <= 3 || resolvedCount % 3 == 0)) {
+                            candidatesById.values.toList() to resolvedCount
+                        } else {
+                            null
+                        }
+                    }
+                    if (snapshotForProgress != null && onProgress != null) {
+                        val partialFeed = buildFeedFromSeeds(
+                            taste = taste,
+                            profile = profile,
+                            seeds = snapshotForProgress.first,
+                            usedProviderCount = snapshotForProgress.second,
+                        )
+                        onProgress(partialFeed)
+                    }
                 }
-            }
+            }.awaitAll()
         }
 
         val feed = buildFeedFromSeeds(
             taste = taste,
             profile = profile,
-            seeds = candidatesById.values.toList(),
+            seeds = synchronized(seedLock) { candidatesById.values.toList() },
             usedProviderCount = visibleApis.size,
         )
         if (feed.allCandidates.isNotEmpty() || visibleApis.isEmpty()) {
@@ -548,25 +602,22 @@ object AndroidRecommendationEngine {
 
     private suspend fun fetchProviderCandidates(provider: MainAPI): List<FetchedTriple> {
         if (!provider.hasMainPage || isNsfwProvider(provider)) return emptyList()
-        val entries = provider.mainPage.take(2)
-        if (entries.isEmpty()) return emptyList()
+        val entry = provider.mainPage.firstOrNull() ?: return emptyList()
         val collected = mutableListOf<FetchedTriple>()
-        for (entry in entries) {
-            try {
-                val resp = withTimeoutOrNull(4500L) {
-                    provider.getMainPage(1, MainPageRequest(entry.name, entry.data, entry.horizontalImages))
-                }
-                resp?.items.orEmpty()
-                    .filterNot { isNsfwText(it.name, emptyList()) }
-                    .take(5)
-                    .forEach { page ->
-                        collected += FetchedTriple(provider, page.name, page.list.take(18))
-                    }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                // Skip failing tab/provider cleanly
+        try {
+            val resp = withTimeoutOrNull(PROVIDER_TAB_TIMEOUT_MS) {
+                provider.getMainPage(1, MainPageRequest(entry.name, entry.data, entry.horizontalImages))
             }
+            resp?.items.orEmpty()
+                .filterNot { isNsfwText(it.name, emptyList()) }
+                .take(4)
+                .forEach { page ->
+                    collected += FetchedTriple(provider, page.name, page.list.take(16))
+                }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Skip failing provider cleanly
         }
         return collected
     }

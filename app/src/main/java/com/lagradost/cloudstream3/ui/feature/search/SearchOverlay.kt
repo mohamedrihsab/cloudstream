@@ -166,6 +166,18 @@ class SearchMviViewModel(
         searchJob = viewModelScope.launch { executeSearch(q) }
     }
 
+    fun openWithQuery(query: String) {
+        val q = query.trim()
+        _state.update { it.copy(query = q, filter = SearchCategoryFilter.All) }
+        searchJob?.cancel()
+        if (q.isEmpty()) {
+            rawGroups = emptyList()
+            _state.update { it.copy(isSearching = false, groups = persistentListOf()) }
+            return
+        }
+        searchJob = viewModelScope.launch { executeSearch(q) }
+    }
+
     fun onFilterSelect(filter: SearchCategoryFilter) {
         _state.update { it.copy(filter = filter, groups = applyFilter(rawGroups, filter)) }
     }
@@ -315,8 +327,12 @@ fun SearchOverlay(
 
     LaunchedEffect(visible) {
         if (visible) {
-            delay(140)
-            runCatching { focusRequester.requestFocus() }
+            if (state.query.isBlank()) {
+                delay(140)
+                runCatching { focusRequester.requestFocus() }
+            } else {
+                hideKeyboard()
+            }
         } else {
             hideKeyboard()
         }
