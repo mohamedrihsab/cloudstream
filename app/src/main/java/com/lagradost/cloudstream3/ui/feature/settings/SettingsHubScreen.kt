@@ -25,8 +25,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -54,13 +52,13 @@ import com.lagradost.cloudstream3.ui.designsystem.theme.GlassFinish
 import com.lagradost.cloudstream3.ui.designsystem.theme.GlassShapes
 import com.lagradost.cloudstream3.ui.designsystem.theme.GlassThemeStore
 import com.lagradost.cloudstream3.ui.designsystem.theme.LocalGlassTokens
+import com.lagradost.cloudstream3.ui.designsystem.theme.SeasonalSnow
 import com.lagradost.cloudstream3.ui.navigation.SettingsSectionIds
-import kotlin.math.roundToInt
 
 /**
  * Pure Compose Liquid Glass Settings Hub.
  * Features the prominent `Extensions & Repos` glass hero card at top,
- * inline live Glass Finish quick-switcher, and inset grouped preference cards.
+ * inline live Theme Finish quick-switcher, and inset grouped preference cards.
  */
 @Composable
 fun SettingsHubScreen(
@@ -134,7 +132,7 @@ fun SettingsHubScreen(
                             color = tokens.foreground,
                         )
                         Text(
-                            text = "Repositories, plugins & bulk import",
+                            text = "Repositories & plugins",
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.foregroundMuted,
                         )
@@ -148,7 +146,7 @@ fun SettingsHubScreen(
             }
         }
 
-        // Live Glass Finish Quick Switcher + Theme Studio link
+        // Live Theme Finish Quick Switcher + Theme Studio link
         item(key = "theme_preview_card") {
             GlassCard(
                 shape = GlassShapes.CardLarge,
@@ -178,7 +176,7 @@ fun SettingsHubScreen(
                             )
                             Column {
                                 Text(
-                                    text = "Liquid Glass Studio",
+                                    text = "Theme Studio",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = tokens.foreground,
                                 )
@@ -220,7 +218,7 @@ fun SettingsHubScreen(
                                     .clickable { GlassThemeStore.setFinish(finish) },
                             ) {
                                 Text(
-                                    text = finish.id.replaceFirstChar { it.uppercase() },
+                                    text = finish.displayName.substringBefore(" "),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) tokens.foreground else tokens.foregroundMuted,
@@ -236,10 +234,10 @@ fun SettingsHubScreen(
         // Inset Grouped Preferences Card
         item(key = "grouped_prefs") {
             val rows = listOf(
-                Triple(SettingsSectionIds.GENERAL, R.string.category_general, "Language, downloads, bypass & links"),
-                Triple(SettingsSectionIds.PLAYER, R.string.category_player, "Subtitles, gestures, cache & Liquid HUD"),
-                Triple(SettingsSectionIds.UI, R.string.category_ui, "Layout, posters & legacy theme options"),
-                Triple(SettingsSectionIds.UPDATES, R.string.category_updates, "App updates, backup & restore"),
+                Triple(SettingsSectionIds.GENERAL, R.string.category_general, "Language, downloads & links"),
+                Triple(SettingsSectionIds.PLAYER, R.string.category_player, "Subtitles, gestures & cache"),
+                Triple(SettingsSectionIds.UI, R.string.category_ui, "Layout & posters"),
+                Triple(SettingsSectionIds.UPDATES, R.string.category_updates, "App updates & backup"),
                 Triple(SettingsSectionIds.ACCOUNT, R.string.category_account, "Profiles, lock & privacy"),
             )
             GlassCard(
@@ -294,7 +292,7 @@ fun SettingsHubScreen(
                     .padding(vertical = 8.dp),
             ) {
                 Text(
-                    text = "CloudStream ${BuildConfig.VERSION_NAME} · Liquid Glass",
+                    text = "CloudStream ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.foregroundDim,
                 )
@@ -304,8 +302,7 @@ fun SettingsHubScreen(
 }
 
 /**
- * Full Live Theme Engine Studio screen.
- * Every toggle, finish, accent, and optical slider morphs the entire app instantaneously in-place.
+ * Full Theme Studio screen.
  */
 @Composable
 fun ThemeStudioScreen(
@@ -314,6 +311,7 @@ fun ThemeStudioScreen(
 ) {
     val tokens = LocalGlassTokens.current
     val config by GlassThemeStore.config.collectAsState()
+    val showSnowOption = remember { SeasonalSnow.isSnowflakeSeasonNow() }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 112.dp),
@@ -334,25 +332,18 @@ fun ThemeStudioScreen(
                     painter = painterResource(R.drawable.ic_baseline_arrow_back_24),
                     size = 42.dp,
                 )
-                Column {
-                    Text(
-                        text = "Liquid Glass Studio",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = tokens.foreground,
-                    )
-                    Text(
-                        text = "Changes apply live with zero restart",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.foregroundMuted,
-                    )
-                }
+                Text(
+                    text = "Theme Studio",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = tokens.foreground,
+                )
             }
         }
 
         item(key = "finishes") {
             GlassCard(shape = GlassShapes.CardLarge, modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(16.dp)) {
-                    Text("Glass Finish", style = MaterialTheme.typography.titleMedium, color = tokens.foreground)
+                    Text("Theme Finish", style = MaterialTheme.typography.titleMedium, color = tokens.foreground)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         GlassFinish.entries.take(2).forEach { finish ->
                             FinishTile(finish, config.finish == finish, Modifier.weight(1f)) {
@@ -412,29 +403,6 @@ fun ThemeStudioScreen(
             }
         }
 
-        item(key = "optics") {
-            GlassCard(shape = GlassShapes.CardLarge, modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(16.dp)) {
-                    Text("Optics", style = MaterialTheme.typography.titleMedium, color = tokens.foreground)
-
-                    StudioSliderRow(
-                        label = "Backdrop blur",
-                        valueLabel = "${config.blurRadiusDp.roundToInt()} dp",
-                        value = config.blurRadiusDp,
-                        range = 0f..36f,
-                        onValueChange = { GlassThemeStore.setBlurRadius(it) },
-                    )
-                    StudioSliderRow(
-                        label = "Refraction & rim sheen",
-                        valueLabel = "${(config.refractionStrength * 100f).roundToInt()}%",
-                        value = config.refractionStrength,
-                        range = 0f..1f,
-                        onValueChange = { GlassThemeStore.setRefraction(it) },
-                    )
-                }
-            }
-        }
-
         item(key = "toggles") {
             GlassCard(shape = GlassShapes.CardLarge, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -446,12 +414,14 @@ fun ThemeStudioScreen(
                         GlassThemeStore.setReduceTransparency(it)
                     }
                     HorizontalDivider(color = tokens.rimMid.copy(alpha = 0.5f))
-                    StudioToggleRow("Low-power glass", config.lowPowerGlass) {
-                        GlassThemeStore.setLowPowerGlass(it)
-                    }
-                    HorizontalDivider(color = tokens.rimMid.copy(alpha = 0.5f))
                     StudioToggleRow("Reduced motion", config.reducedMotionOverride) {
                         GlassThemeStore.setReducedMotion(it)
+                    }
+                    if (showSnowOption) {
+                        HorizontalDivider(color = tokens.rimMid.copy(alpha = 0.5f))
+                        StudioToggleRow("Seasonal snowflakes", config.snowflakesEnabled) {
+                            GlassThemeStore.setSnowflakesEnabled(it)
+                        }
                     }
                 }
             }
@@ -495,33 +465,6 @@ private fun FinishTile(
             style = MaterialTheme.typography.labelLarge,
             color = tokens.foreground,
             maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun StudioSliderRow(
-    label: String,
-    valueLabel: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-) {
-    val tokens = LocalGlassTokens.current
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = tokens.foreground)
-            Text(valueLabel, style = MaterialTheme.typography.labelLarge, color = tokens.accent)
-        }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = tokens.accent,
-                activeTrackColor = tokens.accent,
-                inactiveTrackColor = tokens.foreground.copy(alpha = 0.18f),
-            ),
         )
     }
 }

@@ -165,13 +165,26 @@ class DownloadsMviViewModel(
                     DownloadQueueManager.queue.value.map { it.id }.toSet()
                 }.getOrDefault(emptySet())
 
+                val knownInfoIds = runCatching {
+                    appContext.getKeys(VideoDownloadManager.KEY_DOWNLOAD_INFO)
+                        .mapNotNull { key -> key.substringAfterLast("/").toIntOrNull() }
+                        .toSet()
+                }.getOrDefault(emptySet())
+
                 val realItems = mutableListOf<DownloadItemUi>()
                 val seenIds = hashSetOf<Int>()
 
                 for (ep in episodeEntries) {
-                    val info = runCatching { VideoDownloadManager.getDownloadFileInfo(appContext, ep.id) }.getOrNull()
                     val activeStatus = VideoDownloadManager.downloadStatus[ep.id]
                     val isQueued = ep.id in queuedIds
+                    val hasInfoKey = ep.id in knownInfoIds
+                    if (!hasInfoKey && activeStatus == null && !isQueued) continue
+
+                    val info = if (hasInfoKey) {
+                        runCatching { VideoDownloadManager.getDownloadFileInfo(appContext, ep.id) }.getOrNull()
+                    } else {
+                        null
+                    }
                     val hasFile = info != null && info.fileLength > 1L
 
                     // STRICT filter: skip metadata-only cached pages with no real download file, active job, or queue item!
@@ -417,16 +430,26 @@ fun DownloadsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                AsyncImage(
-                                    model = item.posterUrl,
-                                    contentDescription = item.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .width(56.dp)
-                                        .height(80.dp)
-                                        .clip(GlassShapes.MiniThumb)
-                                        .background(tokens.backgroundElevated),
-                                )
+                                if (!item.posterUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = item.posterUrl,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(56.dp)
+                                            .height(80.dp)
+                                            .clip(GlassShapes.MiniThumb)
+                                            .background(tokens.backgroundElevated),
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(56.dp)
+                                            .height(80.dp)
+                                            .clip(GlassShapes.MiniThumb)
+                                            .background(tokens.backgroundElevated),
+                                    )
+                                }
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                     modifier = Modifier.weight(1f),

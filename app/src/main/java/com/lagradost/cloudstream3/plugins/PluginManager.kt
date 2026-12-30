@@ -593,6 +593,12 @@ object PluginManager {
     internal suspend fun loadPlugin(context: Context, file: File, data: PluginData): Boolean {
         val fileName = file.nameWithoutExtension
         val filePath = file.absolutePath
+        synchronized(plugins) {
+            if (plugins.containsKey(filePath)) {
+                Log.i(TAG, "Plugin at $filePath is already loaded; skipping duplicate load")
+                return true
+            }
+        }
         currentlyLoading = fileName
         Log.i(TAG, "Loading plugin: $data")
 
@@ -636,9 +642,11 @@ object PluginManager {
             // Sets with the proper version
             setPluginData(data.copy(version = version))
 
-            if (plugins.containsKey(filePath)) {
-                Log.i(TAG, "Plugin with name $name already exists")
-                return true
+            synchronized(plugins) {
+                if (plugins.containsKey(filePath)) {
+                    Log.i(TAG, "Plugin with name $name already exists")
+                    return true
+                }
             }
 
             pluginInstance.filename = file.absolutePath
@@ -688,7 +696,7 @@ object PluginManager {
 
     fun unloadPlugin(absolutePath: String) {
         Log.i(TAG, "Unloading plugin: $absolutePath")
-        val plugin = plugins[absolutePath]
+        val plugin = synchronized(plugins) { plugins[absolutePath] }
         if (plugin == null) {
             Log.w(TAG, "Couldn't find plugin $absolutePath")
             return

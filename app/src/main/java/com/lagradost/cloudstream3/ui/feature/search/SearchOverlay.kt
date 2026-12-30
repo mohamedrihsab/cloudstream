@@ -2,11 +2,13 @@ package com.lagradost.cloudstream3.ui.feature.search
 
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +16,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,13 +40,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
@@ -96,6 +104,12 @@ enum class SearchCategoryFilter(val label: String) {
     Series("Series"),
     Anime("Anime"),
     Live("Live"),
+}
+
+enum class SearchResultViewMode(val label: String) {
+    Compact("Compact"),
+    Tile("Tiles"),
+    List("List"),
 }
 
 @Immutable
@@ -417,13 +431,74 @@ fun SearchOverlay(
                 // Category Glass Chips
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 10.dp),
+                    modifier = Modifier.padding(bottom = 8.dp),
                 ) {
                     items(SearchCategoryFilter.entries, key = { it.name }) { filter ->
                         GlassChip(
                             label = filter.label,
                             selected = state.filter == filter,
                             onClick = { onFilterSelect(filter) },
+                        )
+                    }
+                }
+
+                var viewMode by rememberSaveable { mutableStateOf(SearchResultViewMode.Compact) }
+                var collapsedProviders by rememberSaveable { mutableStateOf(setOf<String>()) }
+
+                // View mode + Collapse/Expand All bar
+                if (state.groups.isNotEmpty()) {
+                    val allCollapsed = state.groups.all { it.providerName in collapsedProviders }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .clip(GlassShapes.Pill)
+                                .background(tokens.backgroundElevated.copy(alpha = 0.72f), GlassShapes.Pill)
+                                .border(0.8.dp, tokens.rimMid, GlassShapes.Pill)
+                                .padding(3.dp),
+                        ) {
+                            SearchResultViewMode.entries.forEach { mode ->
+                                val selected = viewMode == mode
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(GlassShapes.Pill)
+                                        .background(if (selected) tokens.accent else tokens.backgroundElevated.copy(alpha = 0f))
+                                        .clickable { viewMode = mode }
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) tokens.onAccent else tokens.foregroundMuted,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = if (allCollapsed) "Expand all" else "Collapse all",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = tokens.accent,
+                            modifier = Modifier
+                                .clip(GlassShapes.Pill)
+                                .clickable {
+                                    collapsedProviders = if (allCollapsed) {
+                                        emptySet()
+                                    } else {
+                                        state.groups.map { it.providerName }.toSet()
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
                 }
@@ -440,7 +515,7 @@ fun SearchOverlay(
                         state.groups.isEmpty() -> {
                             Text(
                                 text = if (state.query.length < 2) {
-                                    "Search movies, series, anime, and live sources across all active providers."
+                                    "Search movies, series, anime, and live sources."
                                 } else {
                                     "No results found for \"${state.query}\"."
                                 },
@@ -453,7 +528,7 @@ fun SearchOverlay(
                         }
                         else -> {
                             LazyColumn(
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                                 contentPadding = PaddingValues(bottom = 20.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
@@ -477,71 +552,126 @@ fun SearchOverlay(
                                         }
                                     }
                                 }
-                                items(state.groups, key = { it.providerName }) { group ->
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(
+                                    count = state.groups.size,
+                                    key = { gIdx -> "${gIdx}_${state.groups[gIdx].providerName}" },
+                                ) { gIdx ->
+                                    val group = state.groups[gIdx]
+                                    val isCollapsed = group.providerName in collapsedProviders
+                                    val chevronRotation by animateFloatAsState(
+                                        targetValue = if (isCollapsed) 0f else 90f,
+                                        label = "SearchProviderChevron",
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(
+                                            verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(GlassShapes.MiniThumb)
+                                                .background(tokens.backgroundElevated.copy(alpha = 0.65f))
+                                                .border(0.8.dp, tokens.rimMid.copy(alpha = 0.65f), GlassShapes.MiniThumb)
+                                                .clickable {
+                                                    collapsedProviders = if (isCollapsed) {
+                                                        collapsedProviders - group.providerName
+                                                    } else {
+                                                        collapsedProviders + group.providerName
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
                                         ) {
-                                            Text(
-                                                text = group.providerName,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = tokens.foreground,
-                                            )
-                                            Text(
-                                                text = "${group.items.size}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = tokens.foregroundMuted,
-                                            )
-                                        }
-                                        group.items.forEach { card ->
-                                            val interaction = remember { MutableInteractionSource() }
-                                            GlassCard(
-                                                shape = GlassShapes.Card,
-                                                elevated = false,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .glassPressScale(interaction, 0.975f)
-                                                    .clickable(
-                                                        interactionSource = interaction,
-                                                        indication = null,
-                                                        onClick = {
-                                                            hideKeyboard()
-                                                            onSelectResult(card)
-                                                        },
-                                                    ),
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f),
                                             ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_baseline_keyboard_arrow_right_24),
+                                                    contentDescription = if (isCollapsed) "Expand" else "Collapse",
+                                                    tint = tokens.foregroundMuted,
                                                     modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(10.dp),
-                                                ) {
-                                                    AsyncImage(
-                                                        model = card.posterUrl,
-                                                        contentDescription = card.title,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier
-                                                            .width(46.dp)
-                                                            .height(66.dp)
-                                                            .clip(GlassShapes.MiniThumb)
-                                                            .background(tokens.backgroundElevated),
-                                                    )
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = card.title,
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            color = tokens.foreground,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                        Text(
-                                                            text = card.subtitle.orEmpty().ifBlank { card.apiName },
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            color = tokens.foregroundMuted,
-                                                            maxLines = 1,
-                                                        )
+                                                        .size(18.dp)
+                                                        .rotate(chevronRotation),
+                                                )
+                                                Text(
+                                                    text = group.providerName,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = tokens.foreground,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(GlassShapes.Pill)
+                                                    .background(tokens.accent.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    text = "${group.items.size}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = tokens.accent,
+                                                )
+                                            }
+                                        }
+
+                                        AnimatedVisibility(
+                                            visible = !isCollapsed,
+                                            enter = expandVertically() + fadeIn(),
+                                            exit = shrinkVertically() + fadeOut(),
+                                        ) {
+                                            when (viewMode) {
+                                                SearchResultViewMode.Compact -> {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        group.items.forEach { card ->
+                                                            SearchResultRowCard(
+                                                                card = card,
+                                                                compact = true,
+                                                                onClick = {
+                                                                    hideKeyboard()
+                                                                    onSelectResult(card)
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                SearchResultViewMode.List -> {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        group.items.forEach { card ->
+                                                            SearchResultRowCard(
+                                                                card = card,
+                                                                compact = false,
+                                                                onClick = {
+                                                                    hideKeyboard()
+                                                                    onSelectResult(card)
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                SearchResultViewMode.Tile -> {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                        group.items.chunked(3).forEach { rowCards ->
+                                                            Row(
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                            ) {
+                                                                rowCards.forEach { card ->
+                                                                    SearchResultTileCard(
+                                                                        card = card,
+                                                                        modifier = Modifier.weight(1f),
+                                                                        onClick = {
+                                                                            hideKeyboard()
+                                                                            onSelectResult(card)
+                                                                        },
+                                                                    )
+                                                                }
+                                                                repeat(3 - rowCards.size) {
+                                                                    Spacer(modifier = Modifier.weight(1f))
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -554,5 +684,123 @@ fun SearchOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SearchResultRowCard(
+    card: MediaCardUi,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    val tokens = LocalGlassTokens.current
+    val interaction = remember { MutableInteractionSource() }
+    val thumbW = if (compact) 36.dp else 48.dp
+    val thumbH = if (compact) 52.dp else 68.dp
+    val pad = if (compact) 7.dp else 10.dp
+
+    GlassCard(
+        shape = GlassShapes.Card,
+        elevated = false,
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPressScale(interaction, 0.98f)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(pad),
+        ) {
+            if (!card.posterUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = card.posterUrl,
+                    contentDescription = card.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .width(thumbW)
+                        .height(thumbH)
+                        .clip(GlassShapes.MiniThumb)
+                        .background(tokens.backgroundElevated),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .width(thumbW)
+                        .height(thumbH)
+                        .clip(GlassShapes.MiniThumb)
+                        .background(tokens.backgroundElevated),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = card.title,
+                    style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = tokens.foreground,
+                    maxLines = if (compact) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = card.subtitle.orEmpty().ifBlank { card.apiName },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.foregroundMuted,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultTileCard(
+    card: MediaCardUi,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val tokens = LocalGlassTokens.current
+    val interaction = remember { MutableInteractionSource() }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
+            .glassPressScale(interaction, 0.96f)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(GlassShapes.MiniThumb)
+                .background(tokens.backgroundElevated)
+                .border(0.7.dp, tokens.rimMid.copy(alpha = 0.5f), GlassShapes.MiniThumb),
+        ) {
+            if (!card.posterUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = card.posterUrl,
+                    contentDescription = card.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Text(
+            text = card.title,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = tokens.foreground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

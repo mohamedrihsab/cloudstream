@@ -78,11 +78,16 @@ object AndroidRepositoryManager : RepositoryManager {
                 throw ErrorLoadingException(activity.getString(R.string.error_invalid_url))
             }
 
-            val parsedRepository = app.get(
+            val repoResponse = app.get(
                 url = convertRawGitUrl(url),
                 cacheTime = 15,
                 cacheUnit = TimeUnit.MINUTES
-            ).parsed<com.lagradost.cloudstream3.plugins.Repository>()
+            )
+            if (!repoResponse.isSuccessful || repoResponse.text.trimStart().startsWith("<")) {
+                throw ErrorLoadingException(activity.getString(R.string.error_invalid_data))
+            }
+            val parsedRepository = repoResponse.parsedSafe<com.lagradost.cloudstream3.plugins.Repository>()
+                ?: throw ErrorLoadingException(activity.getString(R.string.error_invalid_data))
 
             /**
              * No sane repository should be able to DDoS the app when navigating to settings, so
@@ -102,13 +107,18 @@ object AndroidRepositoryManager : RepositoryManager {
                 )
             )
 
-            val plugins = parsedRepository.pluginLists.cmap { url ->
+            val plugins = parsedRepository.pluginLists.cmap { pluginListUrl ->
                 /** This should really be a list of size ~ 1 */
-                app.get(
-                    url = convertRawGitUrl(url),
+                val listResponse = app.get(
+                    url = convertRawGitUrl(pluginListUrl),
                     cacheTime = 15,
                     cacheUnit = TimeUnit.MINUTES
-                ).parsed<Array<SitePlugin>>()
+                )
+                if (!listResponse.isSuccessful || listResponse.text.trimStart().startsWith("<")) {
+                    emptyArray()
+                } else {
+                    listResponse.parsedSafe<Array<SitePlugin>>() ?: emptyArray()
+                }
             }.flatMap { plugins ->
                 plugins.map { plugin ->
                     val file = getPluginPath(

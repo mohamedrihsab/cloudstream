@@ -18,10 +18,10 @@ enum class GlassFinish(
     val displayName: String,
     val isLight: Boolean,
 ) {
-    ObsidianDark(id = "obsidian", displayName = "Obsidian Dark", isLight = false),
-    ClearOptical(id = "clear", displayName = "Clear Optical", isLight = false),
-    FrostedLight(id = "light", displayName = "Frosted Light", isLight = true),
-    AmoledVoid(id = "amoled", displayName = "AMOLED Void", isLight = false);
+    ObsidianDark(id = "obsidian", displayName = "Obsidian Black", isLight = false),
+    ClearOptical(id = "clear", displayName = "Clear Optics", isLight = false),
+    FrostedLight(id = "light", displayName = "Ice Frost", isLight = true),
+    AmoledVoid(id = "amoled", displayName = "AMOLED Black", isLight = false);
 
     companion object {
         fun fromId(id: String?): GlassFinish =
@@ -30,7 +30,23 @@ enum class GlassFinish(
 }
 
 /**
- * Curated accent palettes for the Live Theme Engine Studio (+ dynamic Material You on API 31+).
+ * Date gate for the optional winter snowflakes animation (Dec 20 through Jan 15 inclusive).
+ */
+object SeasonalSnow {
+    fun isSnowflakeSeason(monthOneBased: Int, dayOfMonth: Int): Boolean =
+        (monthOneBased == 12 && dayOfMonth >= 20) || (monthOneBased == 1 && dayOfMonth <= 15)
+
+    fun isSnowflakeSeasonNow(): Boolean {
+        val cal = java.util.Calendar.getInstance()
+        return isSnowflakeSeason(
+            monthOneBased = cal.get(java.util.Calendar.MONTH) + 1,
+            dayOfMonth = cal.get(java.util.Calendar.DAY_OF_MONTH),
+        )
+    }
+}
+
+/**
+ * Curated accent palettes for Theme Studio (+ dynamic Material You on API 31+).
  */
 enum class GlassAccent(
     val id: String,
@@ -63,10 +79,11 @@ data class GlassThemeConfig(
     val reduceTransparency: Boolean = false,
     val lowPowerGlass: Boolean = false,
     val reducedMotionOverride: Boolean = false,
+    val snowflakesEnabled: Boolean = false,
 )
 
 /**
- * Process-scoped reactive store for the Liquid Glass Theme Engine.
+ * Process-scoped reactive store for the Theme Studio engine.
  * Persists changes to SharedPreferences asynchronously and broadcasts via [StateFlow].
  */
 object GlassThemeStore {
@@ -79,6 +96,7 @@ object GlassThemeStore {
     private const val KEY_REDUCE_TRANS = "reduce_transparency"
     private const val KEY_LOW_POWER = "low_power_glass"
     private const val KEY_REDUCED_MOTION = "reduced_motion"
+    private const val KEY_SNOWFLAKES = "snowflakes_enabled"
 
     private val _config = MutableStateFlow(GlassThemeConfig())
     val config: StateFlow<GlassThemeConfig> = _config.asStateFlow()
@@ -101,6 +119,7 @@ object GlassThemeStore {
                 reduceTransparency = sp.getBoolean(KEY_REDUCE_TRANS, false),
                 lowPowerGlass = sp.getBoolean(KEY_LOW_POWER, false),
                 reducedMotionOverride = sp.getBoolean(KEY_REDUCED_MOTION, false),
+                snowflakesEnabled = sp.getBoolean(KEY_SNOWFLAKES, false),
             )
         }
     }
@@ -119,6 +138,7 @@ object GlassThemeStore {
     fun setReduceTransparency(enabled: Boolean) = update { it.copy(reduceTransparency = enabled) }
     fun setLowPowerGlass(enabled: Boolean) = update { it.copy(lowPowerGlass = enabled) }
     fun setReducedMotion(enabled: Boolean) = update { it.copy(reducedMotionOverride = enabled) }
+    fun setSnowflakesEnabled(enabled: Boolean) = update { it.copy(snowflakesEnabled = enabled) }
 
     private fun persist(value: GlassThemeConfig) {
         prefs?.edit()?.apply {
@@ -130,6 +150,7 @@ object GlassThemeStore {
             putBoolean(KEY_REDUCE_TRANS, value.reduceTransparency)
             putBoolean(KEY_LOW_POWER, value.lowPowerGlass)
             putBoolean(KEY_REDUCED_MOTION, value.reducedMotionOverride)
+            putBoolean(KEY_SNOWFLAKES, value.snowflakesEnabled)
             apply()
         }
     }
