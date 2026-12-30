@@ -1,0 +1,119 @@
+name: Android Alpha Pre-release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "Android-*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "android-alpha-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  build-android-alpha:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          cache-read-only: false
+
+      - name: Prepare signing keystore
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SECRET_STORE_PWD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SECRET_KEY_PWD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          KS_PATH="${RUNNER_TEMP}/android-alpha.keystore"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$SECRET_ALIAS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS_PATH"
+            echo "key_alias=$SECRET_ALIAS" >> "$GITHUB_OUTPUT"
+            echo "store_pwd=$SECRET_STORE_PWD" >> "$GITHUB_OUTPUT"
+            echo "key_pwd=$SECRET_KEY_PWD" >> "$GITHUB_OUTPUT"
+          else
+            echo "No repository signing secret found; generating ephemeral v1/v2 signing keystore."
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -alias cloudstream-alpha \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 3650 \
+              -storepass cloudstream \
+              -keypass cloudstream \
+              -dname "CN=CloudStream Alpha,O=mohamedrihsab,C=AE"
+            echo "key_alias=cloudstream-alpha" >> "$GITHUB_OUTPUT"
+            echo "store_pwd=cloudstream" >> "$GITHUB_OUTPUT"
+            echo "key_pwd=cloudstream" >> "$GITHUB_OUTPUT"
+          fi
+          echo "ks_path=$KS_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: ./gradlew :app:testPrereleaseDebugUnitTest --console=plain
+
+      - name: Build signed Alpha Pre-release APK
+        run: ./gradlew :app:assemblePrereleaseRelease --console=plain
+        env:
+          SIGNING_KEYSTORE_PATH: ${{ steps.signing.outputs.ks_path }}
+          SIGNING_KEY_ALIAS: ${{ steps.signing.outputs.key_alias }}
+          SIGNING_STORE_PASSWORD: ${{ steps.signing.outputs.store_pwd }}
+          SIGNING_KEY_PASSWORD: ${{ steps.signing.outputs.key_pwd }}
+
+      - name: Package release APK
+        id: apk
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG_NAME="Android-v4-alpha"
+          fi
+          OUT_NAME="CloudStream-${TAG_NAME}.apk"
+          cp app/build/outputs/apk/prerelease/release/app-prerelease-release.apk "$OUT_NAME"
+          ls -lh "$OUT_NAME"
+          echo "apk_file=$OUT_NAME" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "release_title=$(echo "$TAG_NAME" | tr '-' ' ')" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: cloudstream-android-alpha
+          path: "${{ steps.apk.outputs.apk_file }}"
+
+      - name: Publish GitHub Pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.apk.outputs.release_tag }}
+          name: ${{ steps.apk.outputs.release_title }}
+          prerelease: true
+          make_latest: "false"
+          files: |
+            ${{ steps.apk.outputs.apk_file }}
+          body: |
+            Android v4 Alpha pre-release build (non-debug, `com.lagradost.cloudstream3.prerelease`).
+
+            ### Highlights
+            - **Download Stream Picker**: Select quality, language, and file size before downloading (with live HEAD probing for direct streams).
+            - **Download Confirmation Dialog**: Direct **Go to Downloads** button after queueing a download.
+            - **For You Overhaul**: Shows title details only (provider-free, cross-title deduplicated) and opens Search immediately so you pick your preferred source.
+            - **Faster For You Loading**: Progressive rail streaming, 10x concurrency, 2.5s timeout, single main tab per provider, and 15-minute cache.
+            - **Stability & Player Fixes**: Fixed Back button closing app from player, added HLS auto-detection & retry on error 3003, fixed plugin ZipFile leaks & scroll crashes, guarded Coil null/blank URLs, and fixed 404 updater parsing.
+            - **Search & Theme Studio**: Compact/Tiles/List view modes with collapsible provider sections, renamed Theme Studio finishes, removed non-working Optics & Low-power options, and added date-gated seasonal snowflakes (Dec 20 – Jan 15).
+            - **Auto-Updates**: Configured to check `${{ steps.apk.outputs.release_tag }}` on `mohamedrihsab/cloudstream`.
