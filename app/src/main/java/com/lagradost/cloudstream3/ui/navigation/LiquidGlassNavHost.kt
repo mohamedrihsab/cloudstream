@@ -395,6 +395,7 @@ fun CloudStreamPhoneApp() {
                     )
                 },
                 onDismiss = { searchOpen = false },
+                backHandlerEnabled = isShellVisible,
             )
 
             // Optional winter snowflakes overlay (strictly Dec 20 – Jan 15 inclusive)
