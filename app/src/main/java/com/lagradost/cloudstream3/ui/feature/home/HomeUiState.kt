@@ -77,5 +77,6 @@ sealed interface HomeEffect {
         val title: String,
         val posterUrl: String?,
     ) : HomeEffect
+    data class OpenSearchWithQuery(val query: String) : HomeEffect
     data class OpenToast(val message: String) : HomeEffect
 }
