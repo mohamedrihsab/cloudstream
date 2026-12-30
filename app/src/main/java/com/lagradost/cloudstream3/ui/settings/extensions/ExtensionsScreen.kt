@@ -408,9 +408,47 @@ object ExtensionsScreen : Screen {
 
         var languageDialog by remember { mutableStateOf(false) }
         var deleteDialog by remember { mutableStateOf(false) }
+        var installAllDialog by remember { mutableStateOf(false) }
         val derivedRepositoryState = state.derivedRepositoryState
 
         val activeRepository = state.pluginFilter.repository
+        val installablePlugins = remember(state.plugins.data, activeRepository, state.searchPlugins) {
+            if (!state.searchPlugins) emptyList()
+            else state.plugins.data.values.filter { plugin ->
+                (activeRepository == null || plugin.repository == activeRepository) &&
+                    plugin.downloadLocation == null &&
+                    plugin.source != null &&
+                    plugin.status !is PluginStatus.Downloading
+            }
+        }
+        if (state.searchPlugins && installablePlugins.isNotEmpty()) {
+            WhiteIconButton(onClick = {
+                installAllDialog = true
+            }) {
+                Icon(
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    painter = painterResource(R.drawable.netflix_download),
+                    contentDescription = "Select all & install"
+                )
+            }
+        }
+        if (installAllDialog) {
+            ActionDialog(
+                title = "Install All Extensions",
+                text = "Download and install all ${installablePlugins.size} available extension(s)${if (activeRepository != null) " from this repository" else ""}?",
+                icon = painterResource(R.drawable.netflix_download),
+                dismiss = { installAllDialog = false },
+                confirm = {
+                    installAllDialog = false
+                    installablePlugins.forEach { plugin ->
+                        onAction(ExtensionsAction.DownloadPlugin(plugin.uuid))
+                    }
+                },
+                confirmText = "Install All (${installablePlugins.size})",
+                dismissText = stringResource(R.string.cancel),
+            )
+        }
+
         if (state.searchPlugins && activeRepository != null && derivedRepositoryState.notDownloaded != derivedRepositoryState.total) {
             WhiteIconButton(onClick = {
                 deleteDialog = true

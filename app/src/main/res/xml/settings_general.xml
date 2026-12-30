@@ -11,12 +11,6 @@
         android:key="@string/legal_notice_key"
         android:title="@string/legal_notice" />
 
-    <Preference
-        android:icon="@drawable/benene"
-        android:key="@string/benene_count"
-        android:title="@string/benene"
-        app:summary="@string/benene_des" />
-
     <PreferenceCategory android:title="@string/title_downloads">
 
         <Preference
@@ -83,10 +77,10 @@
         <Preference
             android:icon="@drawable/ic_github_logo"
             android:title="@string/github"
-            app:summary="https://github.com/recloudstream/cloudstream">
+            app:summary="https://github.com/mohamedrihsab/cloudstream">
             <intent
                 android:action="android.intent.action.VIEW"
-                android:data="https://github.com/recloudstream/cloudstream" />
+                android:data="https://github.com/mohamedrihsab/cloudstream" />
         </Preference>
 
         <Preference

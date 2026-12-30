@@ -45,6 +45,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -284,11 +286,25 @@ fun SearchOverlay(
 ) {
     val tokens = LocalGlassTokens.current
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun hideKeyboard() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    fun submitAndDismissKeyboard() {
+        hideKeyboard()
+        onSubmit()
+    }
 
     LaunchedEffect(visible) {
         if (visible) {
             delay(140)
             runCatching { focusRequester.requestFocus() }
+        } else {
+            hideKeyboard()
         }
     }
 
@@ -301,7 +317,7 @@ fun SearchOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(tokens.background.copy(alpha = 0.78f)),
+                .background(tokens.background.copy(alpha = 0.95f)),
         ) {
             Column(
                 modifier = Modifier
@@ -325,10 +341,76 @@ fun SearchOverlay(
                         color = tokens.foreground,
                     )
                     GlassIconButton(
-                        onClick = onDismiss,
+                        onClick = {
+                            hideKeyboard()
+                            onDismiss()
+                        },
                         contentDescription = stringResource(R.string.cancel),
                         painter = painterResource(R.drawable.ic_baseline_close_24),
                         size = 40.dp,
+                    )
+                }
+
+                // Top-anchored Glass Search Capsule (never floats mid-screen above keyboard)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .height(54.dp)
+                        .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true, accentBorder = state.isPrivate)
+                        .padding(horizontal = 14.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.search_icon),
+                        contentDescription = stringResource(R.string.title_search),
+                        tint = tokens.accent,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable(onClick = ::submitAndDismissKeyboard),
+                    )
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (state.query.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.search_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.foregroundDim,
+                            )
+                        }
+                        BasicTextField(
+                            value = state.query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = tokens.foreground,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            cursorBrush = SolidColor(tokens.accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { submitAndDismissKeyboard() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester),
+                        )
+                    }
+                    if (state.query.isNotEmpty()) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_baseline_close_24),
+                            contentDescription = "Clear",
+                            tint = tokens.foregroundMuted,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable { onQueryChange("") },
+                        )
+                    }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_baseline_visibility_off_24),
+                        contentDescription = stringResource(R.string.search_private_mode_toggle),
+                        tint = if (state.isPrivate) tokens.accent else tokens.foregroundMuted,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clickable(onClick = onTogglePrivate),
                     )
                 }
 
@@ -372,7 +454,7 @@ fun SearchOverlay(
                         else -> {
                             LazyColumn(
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                                contentPadding = PaddingValues(bottom = 14.dp),
+                                contentPadding = PaddingValues(bottom = 20.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
                                 if (state.isSearching) {
@@ -423,7 +505,10 @@ fun SearchOverlay(
                                                     .clickable(
                                                         interactionSource = interaction,
                                                         indication = null,
-                                                        onClick = { onSelectResult(card) },
+                                                        onClick = {
+                                                            hideKeyboard()
+                                                            onSelectResult(card)
+                                                        },
                                                     ),
                                             ) {
                                                 Row(
@@ -465,62 +550,6 @@ fun SearchOverlay(
                                 }
                             }
                         }
-                    }
-                }
-
-                // Bottom Thumb-Friendly Floating Glass Search Capsule
-                AnimatedVisibility(
-                    visible = visible,
-                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(58.dp)
-                            .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true, accentBorder = state.isPrivate)
-                            .padding(horizontal = 16.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.search_icon),
-                            contentDescription = null,
-                            tint = tokens.accent,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (state.query.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.search_hint),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = tokens.foregroundDim,
-                                )
-                            }
-                            BasicTextField(
-                                value = state.query,
-                                onValueChange = onQueryChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    color = tokens.foreground,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                cursorBrush = SolidColor(tokens.accent),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(focusRequester),
-                            )
-                        }
-                        Icon(
-                            painter = painterResource(R.drawable.ic_baseline_visibility_off_24),
-                            contentDescription = stringResource(R.string.search_private_mode_toggle),
-                            tint = if (state.isPrivate) tokens.accent else tokens.foregroundMuted,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clickable(onClick = onTogglePrivate),
-                        )
                     }
                 }
             }

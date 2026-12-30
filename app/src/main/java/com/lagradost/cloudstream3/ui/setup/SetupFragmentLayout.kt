@@ -53,7 +53,11 @@ class SetupFragmentLayout : BaseFragment<FragmentSetupLayoutBinding>(
 
                 nextBtt.setOnClickListener {
                     setKey(HAS_DONE_SETUP_KEY, true)
-                    findNavController().navigate(R.id.navigation_home)
+                    val nav = findNavController()
+                    val opts = androidx.navigation.NavOptions.Builder()
+                        .setPopUpTo(nav.graph.id, inclusive = true)
+                        .build()
+                    nav.navigate(R.id.navigation_home, null, opts)
                 }
 
                 prevBtt.setOnClickListener {
