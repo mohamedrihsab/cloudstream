@@ -228,6 +228,9 @@ fun CloudStreamPhoneApp() {
                             LaunchedEffect(Unit) { vm.refresh() }
                             DownloadsScreen(
                                 state = state,
+                                onPlay = vm::playItem,
+                                onTogglePauseResume = vm::togglePauseResume,
+                                onDeleteOrCancel = vm::deleteOrCancel,
                                 onOpenDetail = { item ->
                                     navController.navigate(
                                         AppRoute.Detail(item.apiName, item.url, item.title, item.posterUrl),
@@ -288,15 +291,26 @@ fun CloudStreamPhoneApp() {
                                 state = state,
                                 onBack = { navController.popBackStack() },
                                 onToggleBookmark = vm::toggleBookmark,
-                                onOpenFullLegacyPlayer = {
-                                    openLegacyResult(args.apiName, args.url, state.title, state.posterUrl)
-                                },
-                                onPlayEpisode = {
-                                    openLegacyResult(args.apiName, args.url, state.title, state.posterUrl)
+                                onSetWatchState = vm::setWatchState,
+                                onPlay = vm::playDirectly,
+                                onDownload = vm::downloadEpisode,
+                                onSelectSeason = vm::selectSeason,
+                                onOpenSearch = { searchOpen = true },
+                                onOpenRecommendation = { card ->
+                                    navController.navigate(
+                                        AppRoute.Detail(card.apiName, card.url, card.title, card.posterUrl),
+                                    )
                                 },
                             )
                         }
                     }
+
+            // Prevent Back on Home from popping the hidden legacy XML NavHost back to initial Setup screens
+            androidx.activity.compose.BackHandler(
+                enabled = !searchOpen && destName.contains("Home"),
+            ) {
+                activity?.finish()
+            }
 
             // Floating iOS 26 Capsule Dock + Detached Search Orb
             AnimatedVisibility(
@@ -321,7 +335,7 @@ fun CloudStreamPhoneApp() {
                 )
             }
 
-            // Thumb-Friendly Expanding Search Overlay
+            // Search Overlay with keyboard dismiss + top-anchored capsule
             SearchOverlay(
                 visible = searchOpen,
                 state = searchState,
@@ -342,21 +356,4 @@ fun CloudStreamPhoneApp() {
             MainActivityScreen.GithubView()
         }
     }
-}
-
-private fun openLegacyResult(
-    apiName: String,
-    url: String,
-    title: String,
-    posterUrl: String?,
-) {
-    val provider = APIHolder.getApiFromNameNull(apiName) ?: object : MainAPI() {
-        override var name: String = apiName
-    }
-    val response = with(provider) {
-        newMovieSearchResponse(title, url, TvType.Movie) {
-            this.posterUrl = posterUrl
-        }
-    }
-    activity?.loadSearchResult(response)
 }

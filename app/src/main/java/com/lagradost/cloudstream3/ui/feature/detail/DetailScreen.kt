@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream3.ui.feature.detail
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -8,51 +10,80 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import com.lagradost.cloudstream3.APIHolder
+import com.lagradost.cloudstream3.CloudStreamApp
+import com.lagradost.cloudstream3.CommonActivity.activity
+import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.LoadResponse.Companion.isMovie
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
+import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.designsystem.components.GlassCard
+import com.lagradost.cloudstream3.ui.designsystem.components.GlassChip
 import com.lagradost.cloudstream3.ui.designsystem.components.GlassIconButton
 import com.lagradost.cloudstream3.ui.designsystem.components.GlassPillButton
+import com.lagradost.cloudstream3.ui.designsystem.components.PosterCard
+import com.lagradost.cloudstream3.ui.designsystem.components.liquidGlass
 import com.lagradost.cloudstream3.ui.designsystem.motion.glassPressScale
 import com.lagradost.cloudstream3.ui.designsystem.theme.GlassShapes
 import com.lagradost.cloudstream3.ui.designsystem.theme.LocalGlassTokens
+import com.lagradost.cloudstream3.ui.feature.home.MediaCardUi
+import com.lagradost.cloudstream3.ui.player.GeneratorPlayer
+import com.lagradost.cloudstream3.ui.player.RepoLinkGenerator
+import com.lagradost.cloudstream3.ui.result.ResultEpisode
+import com.lagradost.cloudstream3.ui.result.buildResultEpisode
+import com.lagradost.cloudstream3.ui.result.getId
 import com.lagradost.cloudstream3.utils.DataStoreHelper
+import com.lagradost.cloudstream3.utils.UIHelper.navigate
+import com.lagradost.cloudstream3.utils.downloader.DownloadObjects
+import com.lagradost.cloudstream3.utils.downloader.DownloadQueueManager
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -65,11 +96,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Immutable
+data class CastUi(
+    val name: String,
+    val role: String?,
+    val imageUrl: String?,
+)
+
+@Immutable
 data class EpisodeUi(
     val id: String,
+    val numericId: Int,
+    val index: Int,
     val title: String,
     val subtitle: String,
+    val description: String?,
     val posterUrl: String?,
+    val season: Int?,
+    val episode: Int,
     val data: String,
 )
 
@@ -81,12 +124,25 @@ data class DetailUiState(
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
     val plot: String? = null,
-    val meta: String = "",
+    val year: Int? = null,
+    val durationMinutes: Int? = null,
+    val typeLabel: String = "",
+    val ratingText: String? = null,
+    val contentRating: String? = null,
+    val isMovie: Boolean = true,
+    val comingSoon: Boolean = false,
+    val tags: ImmutableList<String> = persistentListOf(),
+    val cast: ImmutableList<CastUi> = persistentListOf(),
+    val recommendations: ImmutableList<MediaCardUi> = persistentListOf(),
+    val seasons: ImmutableList<Int> = persistentListOf(),
+    val selectedSeason: Int? = null,
+    val watchState: WatchType = WatchType.NONE,
     val isLoading: Boolean = true,
-    val isBookmarked: Boolean = false,
     val error: String? = null,
     val episodes: ImmutableList<EpisodeUi> = persistentListOf(),
-)
+) {
+    val isBookmarked: Boolean get() = watchState != WatchType.NONE
+}
 
 class DetailMviViewModel(
     private val apiName: String,
@@ -102,15 +158,17 @@ class DetailMviViewModel(
             title = initialTitle,
             posterUrl = initialPosterUrl,
             backdropUrl = initialPosterUrl,
-            isBookmarked = runCatching {
-                DataStoreHelper.getResultWatchState(url.hashCode()) != WatchType.NONE
-            }.getOrDefault(false),
+            watchState = runCatching {
+                val raw = DataStoreHelper.getResultWatchState(url.hashCode())
+                raw
+            }.getOrDefault(WatchType.NONE),
         )
     )
     val state: StateFlow<DetailUiState> = _state.asStateFlow()
 
     var loadedResponse: LoadResponse? = null
         private set
+    private var resultEpisodes: List<ResultEpisode> = emptyList()
 
     init {
         load()
@@ -127,37 +185,123 @@ class DetailMviViewModel(
                 is Resource.Success -> {
                     val data = result.value
                     loadedResponse = data
-                    val eps = when (data) {
+                    val parentId = runCatching { data.getId() }.getOrDefault(data.url.hashCode())
+                    val isMovieType = data.isMovie()
+                    val builtEpisodes: List<ResultEpisode> = when (data) {
+                        is MovieLoadResponse -> listOf(
+                            buildResultEpisode(
+                                headerName = data.name,
+                                name = data.name,
+                                poster = data.posterUrl,
+                                episode = 0,
+                                data = data.dataUrl,
+                                apiName = data.apiName,
+                                id = parentId,
+                                index = 0,
+                                rating = data.score,
+                                description = data.plot,
+                                tvType = data.type,
+                                parentId = parentId,
+                                runTime = data.duration,
+                            )
+                        )
                         is TvSeriesLoadResponse -> data.episodes.mapIndexed { idx, ep: Episode ->
+                            val epNum = ep.episode ?: (idx + 1)
+                            val epId = "${parentId}_${ep.season ?: 0}_${epNum}_${ep.data.hashCode()}".hashCode()
+                            buildResultEpisode(
+                                headerName = data.name,
+                                name = ep.name,
+                                poster = ep.posterUrl ?: data.posterUrl,
+                                episode = epNum,
+                                season = ep.season,
+                                data = ep.data,
+                                apiName = data.apiName,
+                                id = epId,
+                                index = idx,
+                                rating = ep.score,
+                                description = ep.description,
+                                tvType = data.type,
+                                parentId = parentId,
+                                airDate = ep.date,
+                                runTime = ep.runTime,
+                            )
+                        }
+                        else -> emptyList()
+                    }
+                    resultEpisodes = builtEpisodes
+
+                    val epUis = if (data is TvSeriesLoadResponse) {
+                        builtEpisodes.mapIndexed { idx, ep ->
                             EpisodeUi(
-                                id = "${data.url}_${idx}_${ep.data.hashCode()}",
-                                title = ep.name ?: "Episode ${ep.episode ?: (idx + 1)}",
+                                id = "${parentId}_${idx}_${ep.id}",
+                                numericId = ep.id,
+                                index = idx,
+                                title = ep.name ?: "Episode ${ep.episode}",
                                 subtitle = listOfNotNull(
                                     ep.season?.let { "S$it" },
-                                    ep.episode?.let { "E$it" },
+                                    "E${ep.episode}",
                                     ep.runTime?.let { "${it}m" },
                                 ).joinToString(" · "),
-                                posterUrl = ep.posterUrl ?: data.posterUrl,
+                                description = ep.description,
+                                posterUrl = ep.poster ?: data.posterUrl,
+                                season = ep.season,
+                                episode = ep.episode,
                                 data = ep.data,
                             )
                         }.toImmutableList()
-                        else -> persistentListOf()
+                    } else {
+                        persistentListOf()
                     }
-                    val meta = listOfNotNull(
-                        data.year?.toString(),
-                        data.type.name,
-                        data.duration?.let { "${it}m" },
-                        apiName,
-                    ).joinToString(" · ")
+
+                    val distinctSeasons = epUis.mapNotNull { it.season }.distinct().sorted().toImmutableList()
+                    val castList = data.actors.orEmpty().map { actorData ->
+                        CastUi(
+                            name = actorData.actor.name,
+                            role = actorData.roleString,
+                            imageUrl = actorData.actor.image,
+                        )
+                    }.toImmutableList()
+
+                    val recs = data.recommendations.orEmpty().map { sr ->
+                        MediaCardUi(
+                            id = "rec_${sr.apiName}_${sr.url}",
+                            title = sr.name,
+                            url = sr.url,
+                            apiName = sr.apiName,
+                            posterUrl = sr.posterUrl,
+                            subtitle = sr.type?.name,
+                            typeLabel = sr.type?.name.orEmpty(),
+                        )
+                    }.toImmutableList()
+
+                    val currentWatch = runCatching { DataStoreHelper.getResultWatchState(parentId) }
+                        .getOrDefault(WatchType.NONE)
+
+                    val scoreText = data.score?.toDouble(10)?.takeIf { it > 0.0 }?.let {
+                        String.format("%.1f", it)
+                    }
+
                     _state.update {
                         it.copy(
                             title = data.name,
                             posterUrl = data.posterUrl ?: it.posterUrl,
                             backdropUrl = data.backgroundPosterUrl ?: data.posterUrl ?: it.backdropUrl,
                             plot = data.plot,
-                            meta = meta,
+                            year = data.year,
+                            durationMinutes = data.duration,
+                            typeLabel = data.type.name,
+                            ratingText = scoreText,
+                            contentRating = data.contentRating,
+                            isMovie = isMovieType,
+                            comingSoon = data.comingSoon,
+                            tags = data.tags.orEmpty().toImmutableList(),
+                            cast = castList,
+                            recommendations = recs,
+                            seasons = distinctSeasons,
+                            selectedSeason = distinctSeasons.firstOrNull(),
+                            watchState = currentWatch,
                             isLoading = false,
-                            episodes = eps,
+                            episodes = epUis,
                         )
                     }
                 }
@@ -173,13 +317,16 @@ class DetailMviViewModel(
         }
     }
 
-    fun toggleBookmark() {
+    fun selectSeason(season: Int) {
+        _state.update { it.copy(selectedSeason = season) }
+    }
+
+    fun setWatchState(nextState: WatchType) {
         val current = _state.value
-        val id = (loadedResponse?.url ?: current.url).hashCode()
-        val next = !current.isBookmarked
+        val id = runCatching { loadedResponse?.getId() }.getOrNull() ?: (loadedResponse?.url ?: current.url).hashCode()
         runCatching {
-            if (next) {
-                val tvType = loadedResponse?.type ?: com.lagradost.cloudstream3.TvType.Movie
+            if (nextState != WatchType.NONE) {
+                val tvType = loadedResponse?.type ?: TvType.Movie
                 val now = System.currentTimeMillis()
                 DataStoreHelper.setBookmarkedData(
                     id,
@@ -196,43 +343,107 @@ class DetailMviViewModel(
                         tags = loadedResponse?.tags,
                     ),
                 )
-                DataStoreHelper.setResultWatchState(id, WatchType.PLANTOWATCH.internalId)
-            } else {
-                DataStoreHelper.setResultWatchState(id, WatchType.NONE.internalId)
             }
+            DataStoreHelper.setResultWatchState(id, nextState.internalId)
         }
-        _state.update { it.copy(isBookmarked = next) }
+        _state.update { it.copy(watchState = nextState) }
     }
 
-    fun isMovie(): Boolean = loadedResponse is MovieLoadResponse
+    fun toggleBookmark() {
+        val next = if (_state.value.isBookmarked) WatchType.NONE else WatchType.PLANTOWATCH
+        setWatchState(next)
+    }
+
+    /**
+     * Launches CloudStream's full Media3 / FFmpeg / libass player DIRECTLY — never opens a second Detail screen.
+     */
+    fun playDirectly(episodeIndex: Int = 0) {
+        val response = loadedResponse ?: run {
+            showToast("Still loading details…", Toast.LENGTH_SHORT)
+            return
+        }
+        val act = activity ?: return
+        if (resultEpisodes.isEmpty()) {
+            showToast("No playable streams found", Toast.LENGTH_SHORT)
+            return
+        }
+        val safeIndex = episodeIndex.coerceIn(0, resultEpisodes.lastIndex)
+        val syncData = HashMap<String, String>(response.syncData)
+        val generator = RepoLinkGenerator(resultEpisodes, page = response)
+        act.navigate(
+            R.id.global_to_navigation_player,
+            GeneratorPlayer.newInstance(generator, safeIndex, syncData),
+        )
+    }
+
+    /**
+     * Enqueues a real offline download into CloudStream's DownloadQueueManager.
+     */
+    fun downloadEpisode(episodeIndex: Int = 0) {
+        val response = loadedResponse ?: run {
+            showToast("Still loading details…", Toast.LENGTH_SHORT)
+            return
+        }
+        val target = resultEpisodes.getOrNull(episodeIndex) ?: resultEpisodes.firstOrNull() ?: run {
+            showToast("No downloadable stream found", Toast.LENGTH_SHORT)
+            return
+        }
+        val parentId = runCatching { response.getId() }.getOrDefault(response.url.hashCode())
+        DownloadQueueManager.addToQueue(
+            DownloadObjects.DownloadQueueItem(
+                episode = target,
+                isMovie = response.isMovie(),
+                resultName = response.name,
+                resultType = response.type,
+                resultPoster = response.posterUrl,
+                apiName = response.apiName,
+                resultId = parentId,
+                resultUrl = response.url,
+            ).toWrapper(),
+        )
+        showToast(R.string.download_started, Toast.LENGTH_SHORT)
+    }
 }
 
 /**
- * Editorial Liquid Glass Detail / Results Screen.
- * Seamlessly bridges into CloudStream's full Media3 / FFmpeg / libass player for playback.
+ * Single Unified Editorial Liquid Glass Detail Screen.
+ * Contains full movie/series metadata, top action buttons (Back, Share, Browser, Search, Watch status),
+ * genres/tags, cast row, direct player launch, real download controls, season selector, episodes, and recommendations.
  */
 @Composable
 fun DetailScreen(
     state: DetailUiState,
     onBack: () -> Unit,
     onToggleBookmark: () -> Unit,
-    onOpenFullLegacyPlayer: () -> Unit,
-    onPlayEpisode: (EpisodeUi) -> Unit,
+    onSetWatchState: (WatchType) -> Unit,
+    onPlay: (episodeIndex: Int) -> Unit,
+    onDownload: (episodeIndex: Int) -> Unit,
+    onSelectSeason: (Int) -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenRecommendation: (MediaCardUi) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalGlassTokens.current
+    val context = LocalContext.current
+    var showStatusMenu by remember { mutableStateOf(false) }
+    var expandPlot by remember { mutableStateOf(false) }
+
+    val visibleEpisodes = remember(state.episodes, state.selectedSeason) {
+        if (state.seasons.size <= 1 || state.selectedSeason == null) state.episodes
+        else state.episodes.filter { it.season == state.selectedSeason }.toImmutableList()
+    }
 
     Box(modifier = modifier.fillMaxSize().background(tokens.background)) {
         LazyColumn(
             contentPadding = PaddingValues(bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
         ) {
             item(key = "hero") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(390.dp),
+                        .height(400.dp),
                 ) {
                     AsyncImage(
                         model = state.backdropUrl ?: state.posterUrl,
@@ -245,15 +456,17 @@ fun DetailScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0f to Color.Black.copy(alpha = 0.45f),
+                                    0f to Color.Black.copy(alpha = 0.52f),
                                     0.32f to Color.Transparent,
-                                    0.85f to tokens.background.copy(alpha = 0.9f),
+                                    0.78f to tokens.background.copy(alpha = 0.85f),
                                     1f to tokens.background,
                                 ),
                             ),
                     )
+                    // Top action bar: Back + Share + Browser + Search + Bookmark
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
@@ -263,33 +476,99 @@ fun DetailScreen(
                             onClick = onBack,
                             contentDescription = stringResource(R.string.for_you_back),
                             painter = painterResource(R.drawable.ic_baseline_arrow_back_24),
-                            size = 42.dp,
+                            size = 40.dp,
                             tint = Color.White,
                         )
-                        GlassIconButton(
-                            onClick = onToggleBookmark,
-                            contentDescription = stringResource(R.string.library),
-                            painter = painterResource(
-                                if (state.isBookmarked) R.drawable.ic_baseline_bookmark_24 else R.drawable.ic_baseline_bookmark_border_24,
-                            ),
-                            active = state.isBookmarked,
-                            size = 42.dp,
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            GlassIconButton(
+                                onClick = {
+                                    runCatching {
+                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, "${state.title}\n${state.url}")
+                                        }
+                                        context.startActivity(Intent.createChooser(share, state.title))
+                                    }
+                                },
+                                contentDescription = stringResource(R.string.result_share),
+                                painter = painterResource(R.drawable.ic_outline_share_24),
+                                size = 40.dp,
+                                tint = Color.White,
+                            )
+                            GlassIconButton(
+                                onClick = {
+                                    runCatching { CloudStreamApp.openBrowser(state.url) }
+                                },
+                                contentDescription = "Open in browser",
+                                painter = painterResource(R.drawable.ic_baseline_public_24),
+                                size = 40.dp,
+                                tint = Color.White,
+                            )
+                            GlassIconButton(
+                                onClick = onOpenSearch,
+                                contentDescription = stringResource(R.string.title_search),
+                                painter = painterResource(R.drawable.search_icon),
+                                size = 40.dp,
+                                tint = Color.White,
+                            )
+                            GlassIconButton(
+                                onClick = onToggleBookmark,
+                                contentDescription = stringResource(R.string.library),
+                                painter = painterResource(
+                                    if (state.isBookmarked) R.drawable.ic_baseline_bookmark_24
+                                    else R.drawable.ic_baseline_bookmark_border_24,
+                                ),
+                                active = state.isBookmarked,
+                                size = 40.dp,
+                            )
+                        }
                     }
 
+                    // Bottom hero metadata + title
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 12.dp),
                     ) {
-                        if (state.meta.isNotBlank()) {
-                            Text(
-                                text = state.meta,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = tokens.accent,
-                            )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (state.apiName.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .liquidGlass(shape = GlassShapes.Pill, elevated = false, useLens = false)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = state.apiName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = tokens.accent,
+                                    )
+                                }
+                            }
+                            val metaLine = listOfNotNull(
+                                state.typeLabel.ifBlank { null },
+                                state.year?.toString(),
+                                state.durationMinutes?.let { "${it / 60}h ${it % 60}m".takeIf { _ -> it >= 60 } ?: "${it}m" },
+                                state.ratingText?.let { "★ $it" },
+                                state.contentRating?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            if (metaLine.isNotBlank()) {
+                                Text(
+                                    text = metaLine,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = tokens.foregroundMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         Text(
                             text = state.title,
@@ -302,25 +581,58 @@ fun DetailScreen(
                 }
             }
 
+            // Primary Play + Download + Status controls
             item(key = "actions") {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                 ) {
-                    GlassPillButton(
-                        text = stringResource(R.string.play_movie_button),
-                        onClick = onOpenFullLegacyPlayer,
-                        primary = true,
-                        height = 48.dp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    GlassPillButton(
-                        text = if (state.isBookmarked) "Saved" else "Save",
-                        onClick = onToggleBookmark,
-                        height = 48.dp,
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        GlassPillButton(
+                            text = when {
+                                state.comingSoon -> "Coming soon"
+                                state.isMovie -> stringResource(R.string.play_movie_button)
+                                else -> "Play"
+                            },
+                            onClick = { onPlay(0) },
+                            primary = true,
+                            height = 48.dp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box {
+                            GlassPillButton(
+                                text = watchStateLabel(state.watchState),
+                                onClick = { showStatusMenu = true },
+                                height = 48.dp,
+                            )
+                            DropdownMenu(
+                                expanded = showStatusMenu,
+                                onDismissRequest = { showStatusMenu = false },
+                            ) {
+                                WatchType.entries.forEach { wt ->
+                                    DropdownMenuItem(
+                                        text = { Text(watchStateLabel(wt)) },
+                                        onClick = {
+                                            showStatusMenu = false
+                                            onSetWatchState(wt)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (state.isMovie) {
+                        GlassPillButton(
+                            text = stringResource(R.string.download),
+                            onClick = { onDownload(0) },
+                            height = 44.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
 
@@ -336,27 +648,117 @@ fun DetailScreen(
                     }
                 }
             } else {
+                // Synopsis
                 state.plot?.takeIf { it.isNotBlank() }?.let { plot ->
                     item(key = "plot") {
                         Text(
                             text = plot,
                             style = MaterialTheme.typography.bodyMedium,
                             color = tokens.foregroundMuted,
-                            modifier = Modifier.padding(horizontal = 20.dp),
+                            maxLines = if (expandPlot) Int.MAX_VALUE else 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(horizontal = 20.dp)
+                                .clickable { expandPlot = !expandPlot },
                         )
                     }
                 }
 
-                if (state.episodes.isNotEmpty()) {
-                    item(key = "ep_header") {
+                // Genres / Tags
+                if (state.tags.isNotEmpty()) {
+                    item(key = "tags") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(state.tags, key = { it }) { tag ->
+                                GlassChip(label = tag, selected = false, onClick = {})
+                            }
+                        }
+                    }
+                }
+
+                // Cast row
+                if (state.cast.isNotEmpty()) {
+                    item(key = "cast_header") {
                         Text(
-                            text = "Episodes (${state.episodes.size})",
+                            text = "Cast",
                             style = MaterialTheme.typography.titleLarge,
                             color = tokens.foreground,
                             modifier = Modifier.padding(horizontal = 20.dp),
                         )
                     }
-                    items(state.episodes, key = { it.id }) { ep ->
+                    item(key = "cast_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            items(state.cast, key = { "${it.name}_${it.role.orEmpty()}" }) { member ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.width(74.dp),
+                                ) {
+                                    AsyncImage(
+                                        model = member.imageUrl,
+                                        contentDescription = member.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .background(tokens.backgroundElevated),
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = member.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = tokens.foreground,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    if (!member.role.isNullOrBlank()) {
+                                        Text(
+                                            text = member.role,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tokens.foregroundDim,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Season selector + Episodes
+                if (state.episodes.isNotEmpty()) {
+                    item(key = "ep_header") {
+                        Text(
+                            text = "Episodes (${visibleEpisodes.size})",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = tokens.foreground,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                    }
+                    if (state.seasons.size > 1) {
+                        item(key = "season_chips") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(state.seasons, key = { it }) { seasonNum ->
+                                    GlassChip(
+                                        label = "Season $seasonNum",
+                                        selected = state.selectedSeason == seasonNum,
+                                        onClick = { onSelectSeason(seasonNum) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    items(visibleEpisodes, key = { it.id }) { ep ->
                         val interaction = remember { MutableInteractionSource() }
                         GlassCard(
                             shape = GlassShapes.Card,
@@ -368,7 +770,7 @@ fun DetailScreen(
                                 .clickable(
                                     interactionSource = interaction,
                                     indication = null,
-                                    onClick = { onPlayEpisode(ep) },
+                                    onClick = { onPlay(ep.index) },
                                 ),
                         ) {
                             Row(
@@ -403,7 +805,23 @@ fun DetailScreen(
                                             color = tokens.foregroundMuted,
                                         )
                                     }
+                                    if (!ep.description.isNullOrBlank()) {
+                                        Text(
+                                            text = ep.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = tokens.foregroundDim,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
+                                GlassIconButton(
+                                    onClick = { onDownload(ep.index) },
+                                    contentDescription = stringResource(R.string.download),
+                                    painter = painterResource(R.drawable.netflix_download),
+                                    size = 34.dp,
+                                    tint = tokens.foregroundMuted,
+                                )
                                 Icon(
                                     painter = painterResource(R.drawable.ic_baseline_play_arrow_24),
                                     contentDescription = null,
@@ -414,7 +832,45 @@ fun DetailScreen(
                         }
                     }
                 }
+
+                // Recommendations
+                if (state.recommendations.isNotEmpty()) {
+                    item(key = "recs_header") {
+                        Text(
+                            text = stringResource(R.string.recommended),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = tokens.foreground,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                    }
+                    item(key = "recs_row") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(state.recommendations, key = { it.id }) { card ->
+                                PosterCard(
+                                    title = card.title,
+                                    posterUrl = card.posterUrl,
+                                    subtitle = card.subtitle,
+                                    badgeText = card.badgeText,
+                                    progressFraction = card.progressFraction,
+                                    onClick = { onOpenRecommendation(card) },
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+private fun watchStateLabel(type: WatchType): String = when (type) {
+    WatchType.NONE -> "Save"
+    WatchType.WATCHING -> "Watching"
+    WatchType.COMPLETED -> "Completed"
+    WatchType.ONHOLD -> "On Hold"
+    WatchType.DROPPED -> "Dropped"
+    WatchType.PLANTOWATCH -> "Plan to Watch"
 }
