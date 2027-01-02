@@ -187,31 +187,52 @@ object RepositoryManager {
         } else null
     }
 
+    /** Resolves relative repository/plugin paths against [baseUrl] when needed. */
+    internal fun resolveUrl(baseUrl: String, target: String): String {
+        val trimmed = target.trim()
+        if (trimmed.isEmpty()) return trimmed
+        if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return trimmed
+        }
+        return runCatching {
+            java.net.URI(baseUrl.trim()).resolve(trimmed).toString()
+        }.getOrDefault(trimmed)
+    }
+
     suspend fun parseRepository(url: String): Repository? {
         return safeAsync {
-            val primaryUrl = convertRawGitUrl(url)
-            var response = app.get(primaryUrl, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
-            if ((!response.isSuccessful || response.text.trimStart().startsWith("<")) && primaryUrl != url) {
-                response = app.get(url, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            val cleanUrl = url.trim()
+            val primaryUrl = convertRawGitUrl(cleanUrl)
+            val candidates = if (primaryUrl != cleanUrl) listOf(primaryUrl, cleanUrl) else listOf(cleanUrl)
+            for (candidate in candidates) {
+                val parsed = runCatching {
+                    val response = app.get(candidate, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+                    if (!response.isSuccessful || response.text.trimStart().startsWith("<")) null
+                    else response.parsedSafe<Repository>()
+                }.getOrNull()
+                if (parsed != null) return@safeAsync parsed
             }
-            if (!response.isSuccessful || response.text.trimStart().startsWith("<")) return@safeAsync null
-            response.parsedSafe<Repository>()
+            null
         }
     }
 
     private suspend fun parsePlugins(pluginUrls: String): List<SitePlugin> {
-        return try {
-            val primaryUrl = convertRawGitUrl(pluginUrls)
-            var response = app.get(primaryUrl, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
-            if ((!response.isSuccessful || response.text.trimStart().startsWith("<")) && primaryUrl != pluginUrls) {
-                response = app.get(pluginUrls, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+        val cleanUrl = pluginUrls.trim()
+        val primaryUrl = convertRawGitUrl(cleanUrl)
+        val candidates = if (primaryUrl != cleanUrl) listOf(primaryUrl, cleanUrl) else listOf(cleanUrl)
+        for (candidate in candidates) {
+            try {
+                val response = app.get(candidate, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+                if (!response.isSuccessful || response.text.trimStart().startsWith("<")) continue
+                val parsed = response.parsedSafe<Array<SitePlugin>>()?.toList()
+                if (!parsed.isNullOrEmpty()) return parsed
+            } catch (t: Throwable) {
+                logError(t)
             }
-            if (!response.isSuccessful || response.text.trimStart().startsWith("<")) return emptyList()
-            response.parsedSafe<Array<SitePlugin>>()?.toList() ?: emptyList()
-        } catch (t: Throwable) {
-            logError(t)
-            emptyList()
         }
+        return emptyList()
     }
 
     /**
@@ -220,8 +241,10 @@ object RepositoryManager {
     suspend fun getRepoPlugins(repositoryData: RepositoryData): List<PluginWrapper>? {
         val repo = parseRepository(repositoryData.url) ?: return null
         val list = repo.pluginLists.amap { url ->
-            parsePlugins(url).map {
-                PluginWrapper(repo, repositoryData, it)
+            val resolvedListUrl = resolveUrl(repositoryData.url, url)
+            parsePlugins(resolvedListUrl).map {
+                val resolvedPlugin = it.copy(url = resolveUrl(resolvedListUrl, it.url))
+                PluginWrapper(repo, repositoryData, resolvedPlugin)
             }
         }.flatten()
         return list
@@ -237,62 +260,65 @@ object RepositoryManager {
             val parentDir = file.parentFile ?: return@safeAsync null
             parentDir.mkdirs()
 
-            // Prevent corrupting the plugin file if the operation fails
-            val tempFile = File.createTempFile(file.name, ".tmp", context.cacheDir)
-            try {
-                val primaryUrl = convertRawGitUrl(pluginUrl)
-                var response = app.get(primaryUrl)
-                if (!response.isSuccessful && primaryUrl != pluginUrl) {
-                    response.okhttpResponse.close()
-                    response = app.get(pluginUrl)
-                }
-                if (!response.isSuccessful) {
-                    response.okhttpResponse.close()
-                    throw IllegalStateException("HTTP ${response.code} when downloading '${file.name}'.")
-                }
+            val cleanUrl = pluginUrl.trim()
+            val primaryUrl = convertRawGitUrl(cleanUrl)
+            val candidates = if (primaryUrl != cleanUrl) listOf(primaryUrl, cleanUrl) else listOf(cleanUrl)
+            var lastError: Throwable? = null
 
-                response.okhttpResponse.body.byteStream().use { bodyStream ->
-                    tempFile.outputStream().use { fileStream ->
-                        bodyStream.copyTo(fileStream)
-                    }
-                }
-
-                if (!isValidZipFile(tempFile)) {
-                    throw IllegalStateException("Downloaded file '${file.name}' is not a valid extension archive.")
-                }
-
-                if (expectedFileHash != null) {
-                    val downloadHash = sha256(tempFile)
-                    if (expectedFileHash != downloadHash) {
-                        throw IllegalStateException("Extension hash mismatch when validating '${file.name}'! Expected: '$expectedFileHash', got: '$downloadHash'.")
-                    }
-                }
-
-                if (file.exists() && !file.canWrite()) {
-                    file.setWritable(true)
-                }
-
-                // We prefer the operation to be atomic
+            for (candidate in candidates) {
+                // Prevent corrupting the plugin file if the operation fails
+                val tempFile = File.createTempFile(file.name, ".tmp", context.cacheDir)
                 try {
-                    Files.move(
-                        tempFile.toPath(),
-                        file.toPath(),
-                        StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE
-                    )
-                } catch (_: AtomicMoveNotSupportedException) {
-                    Files.move(
-                        tempFile.toPath(),
-                        file.toPath(),
-                        StandardCopyOption.REPLACE_EXISTING
-                    )
-                }
+                    val response = app.get(candidate)
+                    if (!response.isSuccessful) {
+                        response.okhttpResponse.close()
+                        throw IllegalStateException("HTTP ${response.code} when downloading '${file.name}'.")
+                    }
 
-                file
-            } catch (t: Throwable) {
-                tempFile.delete()
-                throw t
+                    response.okhttpResponse.body.byteStream().use { bodyStream ->
+                        tempFile.outputStream().use { fileStream ->
+                            bodyStream.copyTo(fileStream)
+                        }
+                    }
+
+                    if (!isValidZipFile(tempFile)) {
+                        throw IllegalStateException("Downloaded file '${file.name}' is not a valid extension archive.")
+                    }
+
+                    if (expectedFileHash != null) {
+                        val downloadHash = sha256(tempFile)
+                        if (expectedFileHash != downloadHash) {
+                            throw IllegalStateException("Extension hash mismatch when validating '${file.name}'! Expected: '$expectedFileHash', got: '$downloadHash'.")
+                        }
+                    }
+
+                    if (file.exists() && !file.canWrite()) {
+                        file.setWritable(true)
+                    }
+
+                    // We prefer the operation to be atomic
+                    try {
+                        Files.move(
+                            tempFile.toPath(),
+                            file.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE
+                        )
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(
+                            tempFile.toPath(),
+                            file.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+
+                    return@safeAsync file
+                } catch (t: Throwable) {
+                    tempFile.delete()
+                    lastError = t
+                }
             }
+            throw lastError ?: IllegalStateException("Failed to download '${file.name}'.")
         }
     }
 

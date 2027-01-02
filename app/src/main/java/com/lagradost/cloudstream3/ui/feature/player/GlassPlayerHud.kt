@@ -99,13 +99,18 @@ fun GlassPlayerHud(
                     painter = painterResource(R.drawable.ic_baseline_arrow_back_24),
                     size = 42.dp,
                     tint = Color.White,
+                    modifier = Modifier
+                        .clip(GlassShapes.Pill)
+                        .background(Color(0xAD0E121C), GlassShapes.Pill),
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .weight(1f)
-                        .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true)
+                        .clip(GlassShapes.Pill)
+                        .background(Color(0xAD0E121C), GlassShapes.Pill)
+                        .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true, heavy = false)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     Text(
@@ -138,7 +143,8 @@ fun GlassPlayerHud(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(76.dp)
-                        .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true)
+                        .clip(GlassShapes.Pill)
+                        .background(Color(0xAD0E121C), GlassShapes.Pill)
                         .clickable(onClick = onTogglePlayPause),
                 ) {
                     Icon(
@@ -154,15 +160,14 @@ fun GlassPlayerHud(
             }
 
             // Bottom Floating Glass Control Deck
-            GlassCard(
-                shape = GlassShapes.Sheet,
-                elevated = true,
-                useLens = true,
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
+                    .clip(GlassShapes.Sheet)
+                    .background(Color(0xC80E121C), GlassShapes.Sheet),
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -215,7 +220,8 @@ private fun HudSkipOrb(label: String, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(52.dp)
-            .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true)
+            .clip(GlassShapes.Pill)
+            .background(Color(0xAD0E121C), GlassShapes.Pill)
             .clickable(onClick = onClick),
     ) {
         Text(

@@ -424,14 +424,14 @@ private fun GlassSubScreenContainer(
     val baseScheme = MaterialTheme.colorScheme
     val glassScheme = remember(baseScheme, tokens) {
         baseScheme.copy(
-            background = Color.Transparent,
-            surface = tokens.glassHeavy.copy(alpha = 0.55f),
-            surfaceContainerLowest = tokens.background.copy(alpha = 0.45f),
-            surfaceContainerLow = tokens.backgroundElevated.copy(alpha = 0.55f),
-            surfaceContainer = tokens.backgroundElevated.copy(alpha = 0.72f),
-            surfaceContainerHigh = tokens.backgroundElevated.copy(alpha = 0.86f),
-            surfaceContainerHighest = tokens.backgroundElevated.copy(alpha = 0.94f),
-            surfaceVariant = tokens.glassFillTop.copy(alpha = 0.65f),
+            background = tokens.background,
+            surface = tokens.backgroundElevated,
+            surfaceContainerLowest = tokens.background,
+            surfaceContainerLow = tokens.backgroundElevated,
+            surfaceContainer = tokens.backgroundElevated,
+            surfaceContainerHigh = if (tokens.isLight) Color(0xFFE7ECF6) else Color(0xFF1A2133),
+            surfaceContainerHighest = if (tokens.isLight) Color(0xFFDCE4F2) else Color(0xFF232C42),
+            surfaceVariant = if (tokens.isLight) Color(0xFFE2E8F4) else Color(0xFF1B2234),
             onBackground = tokens.foreground,
             onSurface = tokens.foreground,
             onSurfaceVariant = tokens.foregroundMuted,
@@ -445,7 +445,7 @@ private fun GlassSubScreenContainer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(tokens.background.copy(alpha = if (tokens.isLight) 0.35f else 0.42f))
+                    .background(tokens.background)
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {

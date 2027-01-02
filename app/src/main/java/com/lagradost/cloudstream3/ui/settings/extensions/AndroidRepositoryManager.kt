@@ -32,6 +32,8 @@ import app.lumora.stream.viewmodels.RepositoryManager
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
@@ -42,6 +44,8 @@ import kotlin.uuid.Uuid
 
 @InternalAPI
 object AndroidRepositoryManager : RepositoryManager {
+    private val downloadSemaphore = Semaphore(4)
+
     fun RepositoryInfo.toData() =
         RepositoryData(
             name = name,
@@ -78,32 +82,14 @@ object AndroidRepositoryManager : RepositoryManager {
                 throw ErrorLoadingException(activity.getString(R.string.error_invalid_url))
             }
 
-            val primaryRepoUrl = convertRawGitUrl(url)
-            var repoResponse = app.get(
-                url = primaryRepoUrl,
-                cacheTime = 15,
-                cacheUnit = TimeUnit.MINUTES
-            )
-            if ((!repoResponse.isSuccessful || repoResponse.text.trimStart().startsWith("<")) && primaryRepoUrl != url) {
-                repoResponse = app.get(
-                    url = url,
-                    cacheTime = 15,
-                    cacheUnit = TimeUnit.MINUTES
-                )
-            }
-            if (!repoResponse.isSuccessful || repoResponse.text.trimStart().startsWith("<")) {
-                throw ErrorLoadingException(activity.getString(R.string.error_invalid_data))
-            }
-            val parsedRepository = repoResponse.parsedSafe<com.lagradost.cloudstream3.plugins.Repository>()
+            val parsedRepository = com.lagradost.cloudstream3.plugins.RepositoryManager.parseRepository(url)
                 ?: throw ErrorLoadingException(activity.getString(R.string.error_invalid_data))
 
             /**
              * No sane repository should be able to DDoS the app when navigating to settings, so
-             * we limit this to a maximum of 10
-             *
-             * Note that this list is on all verified repos = 1, as pluginLists is a list of lists
+             * we cap the fetched lists safely instead of crashing the whole repository screen.
              * */
-            require(parsedRepository.pluginLists.size <= 10)
+            val cappedPluginLists = parsedRepository.pluginLists.take(25)
 
             /** Add this as a new repository -> replaces the old data with new icon,name and description */
             addRepository(
@@ -115,28 +101,37 @@ object AndroidRepositoryManager : RepositoryManager {
                 )
             )
 
-            val plugins = parsedRepository.pluginLists.cmap { pluginListUrl ->
-                /** This should really be a list of size ~ 1 */
-                val primaryListUrl = convertRawGitUrl(pluginListUrl)
-                var listResponse = app.get(
-                    url = primaryListUrl,
-                    cacheTime = 15,
-                    cacheUnit = TimeUnit.MINUTES
-                )
-                if ((!listResponse.isSuccessful || listResponse.text.trimStart().startsWith("<")) && primaryListUrl != pluginListUrl) {
-                    listResponse = app.get(
-                        url = pluginListUrl,
-                        cacheTime = 15,
-                        cacheUnit = TimeUnit.MINUTES
-                    )
-                }
-                if (!listResponse.isSuccessful || listResponse.text.trimStart().startsWith("<")) {
-                    emptyArray()
+            val plugins = cappedPluginLists.cmap { pluginListUrl ->
+                val resolvedListUrl = com.lagradost.cloudstream3.plugins.RepositoryManager.resolveUrl(url, pluginListUrl)
+                val primaryListUrl = convertRawGitUrl(resolvedListUrl)
+                val candidates = if (primaryListUrl != resolvedListUrl) {
+                    listOf(primaryListUrl, resolvedListUrl)
                 } else {
-                    listResponse.parsedSafe<Array<SitePlugin>>() ?: emptyArray()
+                    listOf(resolvedListUrl)
                 }
-            }.flatMap { plugins ->
+                var parsedList: Array<SitePlugin>? = null
+                for (candidate in candidates) {
+                    val result = runCatching {
+                        val listResponse = app.get(
+                            url = candidate,
+                            cacheTime = 15,
+                            cacheUnit = TimeUnit.MINUTES
+                        )
+                        if (!listResponse.isSuccessful || listResponse.text.trimStart().startsWith("<")) null
+                        else listResponse.parsedSafe<Array<SitePlugin>>()
+                    }.getOrNull()
+                    if (!result.isNullOrEmpty()) {
+                        parsedList = result
+                        break
+                    }
+                }
+                resolvedListUrl to (parsedList ?: emptyArray())
+            }.flatMap { (resolvedListUrl, plugins) ->
                 plugins.map { plugin ->
+                    val resolvedPluginUrl = com.lagradost.cloudstream3.plugins.RepositoryManager.resolveUrl(
+                        resolvedListUrl,
+                        plugin.url
+                    )
                     val file = getPluginPath(
                         context = activity,
                         internalName = plugin.internalName,
@@ -165,7 +160,7 @@ object AndroidRepositoryManager : RepositoryManager {
                         source = PluginDownloadSource(
                             size = plugin.fileSize,
                             repositoryUrl = url,
-                            pluginUrl = plugin.url,
+                            pluginUrl = resolvedPluginUrl,
                             internalName = plugin.internalName,
                             digest = DigestPair.parse(plugin.fileHash)
                         ),
@@ -221,66 +216,79 @@ object AndroidRepositoryManager : RepositoryManager {
                 )
             )
             if (loaded) {
+                com.lagradost.cloudstream3.MainActivity.afterPluginsLoadedEvent.invoke(false)
                 return@withContext file.absolutePath
             }
         }
 
-        val tempFile = File.createTempFile(file.name, ".tmp", context.cacheDir)
-        try {
-            val primaryUrl = convertRawGitUrl(source.pluginUrl)
-            var response = app.get(primaryUrl)
-            if (!response.isSuccessful && primaryUrl != source.pluginUrl) {
-                response.okhttpResponse.close()
-                response = app.get(source.pluginUrl)
-            }
-            if (!response.isSuccessful) {
-                response.okhttpResponse.close()
-                throw ErrorLoadingException("HTTP ${response.code} downloading ${source.internalName}")
-            }
+        val cleanUrl = source.pluginUrl.trim()
+        val primaryUrl = convertRawGitUrl(cleanUrl)
+        val candidates = if (primaryUrl != cleanUrl) listOf(primaryUrl, cleanUrl) else listOf(cleanUrl)
 
-            tempFile.outputStream().use { writeStream ->
-                response.body.use { body ->
-                    val readStream = body.byteStream()
-                    ApkUpdater.transfer(
-                        writeStream = writeStream,
-                        readStream = readStream,
-                        length = source.size,
-                        downloadProgress = downloadProgress,
-                        digest = source.digest
-                    )
+        downloadSemaphore.withPermit {
+            var lastError: Throwable? = null
+            var downloaded = false
+
+            for (candidate in candidates) {
+                val tempFile = File.createTempFile(file.name, ".tmp", context.cacheDir)
+                try {
+                    val response = app.get(candidate)
+                    if (!response.isSuccessful) {
+                        response.okhttpResponse.close()
+                        throw ErrorLoadingException("HTTP ${response.code} downloading ${source.internalName}")
+                    }
+
+                    tempFile.outputStream().use { writeStream ->
+                        response.body.use { body ->
+                            val readStream = body.byteStream()
+                            ApkUpdater.transfer(
+                                writeStream = writeStream,
+                                readStream = readStream,
+                                length = source.size,
+                                downloadProgress = downloadProgress,
+                                digest = source.digest
+                            )
+                        }
+                    }
+
+                    if (!com.lagradost.cloudstream3.plugins.RepositoryManager.isValidZipFile(tempFile)) {
+                        throw ErrorLoadingException("Invalid extension archive for ${source.internalName}")
+                    }
+
+                    // Always load the plugin
+                    unloadPlugin(file.absolutePath)
+
+                    if (file.exists() && !file.canWrite()) {
+                        file.setWritable(true)
+                    }
+                    file.delete()
+                    file.parentFile?.mkdirs()
+
+                    try {
+                        Files.move(
+                            tempFile.toPath(),
+                            file.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE
+                        )
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(
+                            tempFile.toPath(),
+                            file.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+                    downloaded = true
+                    break
+                } catch (t: Throwable) {
+                    tempFile.delete()
+                    lastError = t
                 }
             }
 
-            if (!com.lagradost.cloudstream3.plugins.RepositoryManager.isValidZipFile(tempFile)) {
-                throw ErrorLoadingException("Invalid extension archive for ${source.internalName}")
+            if (!downloaded) {
+                throw lastError ?: ErrorLoadingException("Failed to download ${source.internalName}")
             }
-
-            // Always load the plugin
-            unloadPlugin(file.absolutePath)
-
-            if (file.exists() && !file.canWrite()) {
-                file.setWritable(true)
-            }
-            file.delete()
-            file.parentFile?.mkdirs()
-
-            try {
-                Files.move(
-                    tempFile.toPath(),
-                    file.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(
-                    tempFile.toPath(),
-                    file.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING
-                )
-            }
-        } catch (t: Throwable) {
-            tempFile.delete()
-            throw t
         }
 
         val result = PluginManager.loadPlugin(
@@ -288,7 +296,7 @@ object AndroidRepositoryManager : RepositoryManager {
             file = file,
             data = PluginData(
                 internalName = source.internalName,
-                url = source.pluginUrl,
+                url = cleanUrl,
                 isOnline = true,
                 filePath = file.absolutePath,
                 version = PLUGIN_VERSION_NOT_SET
@@ -298,6 +306,7 @@ object AndroidRepositoryManager : RepositoryManager {
             throw ErrorLoadingException("Unable to load plugin ${source.internalName}")
         }
 
+        com.lagradost.cloudstream3.MainActivity.afterPluginsLoadedEvent.invoke(false)
         return@withContext file.absolutePath
     }
 

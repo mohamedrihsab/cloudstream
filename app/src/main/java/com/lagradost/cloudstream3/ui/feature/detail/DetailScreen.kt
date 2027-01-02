@@ -799,7 +799,6 @@ fun DetailScreen(
                             contentDescription = stringResource(R.string.for_you_back),
                             painter = painterResource(R.drawable.ic_baseline_arrow_back_24),
                             size = 40.dp,
-                            tint = Color.White,
                         )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -818,7 +817,6 @@ fun DetailScreen(
                                 contentDescription = stringResource(R.string.result_share),
                                 painter = painterResource(R.drawable.ic_outline_share_24),
                                 size = 40.dp,
-                                tint = Color.White,
                             )
                             GlassIconButton(
                                 onClick = {
@@ -827,14 +825,12 @@ fun DetailScreen(
                                 contentDescription = "Open in browser",
                                 painter = painterResource(R.drawable.ic_baseline_public_24),
                                 size = 40.dp,
-                                tint = Color.White,
                             )
                             GlassIconButton(
                                 onClick = onOpenSearch,
                                 contentDescription = stringResource(R.string.title_search),
                                 painter = painterResource(R.drawable.search_icon),
                                 size = 40.dp,
-                                tint = Color.White,
                             )
                             GlassIconButton(
                                 onClick = onToggleBookmark,

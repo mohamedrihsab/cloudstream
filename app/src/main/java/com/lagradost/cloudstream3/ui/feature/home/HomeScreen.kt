@@ -142,14 +142,14 @@ fun HomeScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(GlassShapes.Pill)
-                                                .background(tokens.accent.copy(alpha = 0.28f), GlassShapes.Pill)
+                                                .background(tokens.accent.copy(alpha = 0.90f), GlassShapes.Pill)
                                                 .padding(horizontal = 12.dp, vertical = 5.dp),
                                         ) {
                                             Text(
                                                 text = "$pct match",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = Color.White,
+                                                color = tokens.onAccent,
                                             )
                                         }
                                     }

@@ -305,7 +305,7 @@ fun Modifier.liquidGlassSurface(
             shape = shape,
         )
         .drawWithContent {
-            drawContent()
+            // Draw sheen and optical rim underneath content so foreground text/icons stay crisp.
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(palette.sheen, Color.Transparent),
@@ -319,6 +319,7 @@ fun Modifier.liquidGlassSurface(
                 shader.setFloatUniform("highlightAlpha", 0.24f)
                 drawRect(brush = androidx.compose.ui.graphics.ShaderBrush(shader))
             }
+            drawContent()
         }
         .liquidSpecularRim(
             shape = shape,

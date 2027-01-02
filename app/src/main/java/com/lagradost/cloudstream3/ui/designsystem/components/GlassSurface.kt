@@ -70,6 +70,7 @@ fun Modifier.liquidGlass(
     elevated: Boolean = true,
     useLens: Boolean = true,
     accentBorder: Boolean = false,
+    heavy: Boolean = false,
 ): Modifier {
     val config = LocalGlassThemeConfig.current
     val tokens = LocalGlassTokens.current
@@ -91,6 +92,9 @@ fun Modifier.liquidGlass(
     val blurPx = with(density) { effectiveBlurDp.dp.toPx() }
     val lensHeightPx = with(density) { (10f + 10f * effectiveRefract).dp.toPx() }
     val lensAmountPx = with(density) { (18f + 18f * effectiveRefract).dp.toPx() }
+
+    val fillTop = if (heavy) tokens.glassHeavy else tokens.glassFillTop
+    val fillBottom = if (heavy) tokens.glassHeavy else tokens.glassFillBottom
 
     val rimBrush = remember(tokens, accentBorder) {
         Brush.linearGradient(
@@ -135,7 +139,7 @@ fun Modifier.liquidGlass(
             onDrawSurface = {
                 drawRect(
                     brush = Brush.verticalGradient(
-                        colors = listOf(tokens.glassFillTop, tokens.glassFillBottom),
+                        colors = listOf(fillTop, fillBottom),
                     ),
                 )
             },
@@ -157,7 +161,7 @@ fun Modifier.liquidGlass(
             .clip(shape)
             .background(
                 brush = Brush.verticalGradient(
-                    colors = listOf(tokens.glassFillTop, tokens.glassFillBottom),
+                    colors = listOf(fillTop, fillBottom),
                 ),
                 shape = shape,
             )
@@ -165,7 +169,7 @@ fun Modifier.liquidGlass(
 
     return base
         .drawWithContent {
-            drawContent()
+            // Draw optical specular sheen underneath foreground text/icons so contrast stays crisp.
             if (tokens.sheen != Color.Transparent) {
                 drawRect(
                     brush = Brush.verticalGradient(
@@ -175,6 +179,7 @@ fun Modifier.liquidGlass(
                     ),
                 )
             }
+            drawContent()
         }
         .border(width = 1.dp, brush = rimBrush, shape = shape)
 }
@@ -186,6 +191,7 @@ fun GlassCard(
     elevated: Boolean = true,
     useLens: Boolean = false,
     accentBorder: Boolean = false,
+    heavy: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
@@ -194,6 +200,7 @@ fun GlassCard(
             elevated = elevated,
             useLens = useLens,
             accentBorder = accentBorder,
+            heavy = heavy,
         ),
         content = content,
     )

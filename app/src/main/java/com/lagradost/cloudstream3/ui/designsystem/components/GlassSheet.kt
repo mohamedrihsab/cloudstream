@@ -51,7 +51,7 @@ fun GlassBottomSheetOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.52f))
+                    .background(Color.Black.copy(alpha = 0.60f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -72,6 +72,7 @@ fun GlassBottomSheetOverlay(
                     shape = GlassShapes.Sheet,
                     elevated = true,
                     useLens = true,
+                    heavy = true,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(

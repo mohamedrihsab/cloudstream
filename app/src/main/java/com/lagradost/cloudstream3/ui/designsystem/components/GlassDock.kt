@@ -90,7 +90,7 @@ fun GlassDockWithSearchOrb(
             modifier = Modifier
                 .weight(1f)
                 .height(62.dp)
-                .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true)
+                .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true, heavy = true)
                 .padding(4.dp),
         ) {
             val density = LocalDensity.current
@@ -247,7 +247,7 @@ fun GlassDockWithSearchOrb(
             modifier = Modifier
                 .size(60.dp)
                 .glassPressScale(searchInteraction, pressedScale = 0.91f)
-                .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true)
+                .liquidGlass(shape = GlassShapes.Pill, elevated = true, useLens = true, heavy = true)
                 .clickable(
                     interactionSource = searchInteraction,
                     indication = null,
