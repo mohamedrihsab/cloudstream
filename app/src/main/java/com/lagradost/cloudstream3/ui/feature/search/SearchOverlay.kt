@@ -1,7 +1,6 @@
 package com.lagradost.cloudstream3.ui.feature.search
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -310,7 +309,6 @@ fun SearchOverlay(
     onSelectResult: (MediaCardUi) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    backHandlerEnabled: Boolean = true,
 ) {
     val tokens = LocalGlassTokens.current
     val focusRequester = remember { FocusRequester() }
@@ -325,13 +323,6 @@ fun SearchOverlay(
     fun submitAndDismissKeyboard() {
         hideKeyboard()
         onSubmit()
-    }
-
-    // Intercept system back button and edge-swipe gestures while Search is visible
-    // so Back dismisses the overlay instead of closing the app or popping underlying Detail.
-    BackHandler(enabled = visible && backHandlerEnabled) {
-        hideKeyboard()
-        onDismiss()
     }
 
     LaunchedEffect(visible) {

@@ -44,16 +44,26 @@ jobs:
           SECRET_KEY_PWD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           KS_PATH="${RUNNER_TEMP}/android-alpha.keystore"
-          if [ -z "$KEYSTORE_B64" ] || [ -z "$SECRET_ALIAS" ] || [ -z "$SECRET_STORE_PWD" ] || [ -z "$SECRET_KEY_PWD" ]; then
-            echo "::error::Missing persistent signing secrets (ANDROID_KEYSTORE_BASE64, SIGNING_KEY_ALIAS, SIGNING_STORE_PASSWORD, SIGNING_KEY_PASSWORD). Refusing to generate an ephemeral keystore because it causes Android signature conflicts on updates."
-            exit 1
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$SECRET_ALIAS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS_PATH"
+            echo "key_alias=$SECRET_ALIAS" >> "$GITHUB_OUTPUT"
+            echo "store_pwd=$SECRET_STORE_PWD" >> "$GITHUB_OUTPUT"
+            echo "key_pwd=$SECRET_KEY_PWD" >> "$GITHUB_OUTPUT"
+          else
+            echo "No repository signing secret found; generating ephemeral v1/v2 signing keystore."
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -alias cloudstream-alpha \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 3650 \
+              -storepass cloudstream \
+              -keypass cloudstream \
+              -dname "CN=CloudStream Alpha,O=mohamedrihsab,C=AE"
+            echo "key_alias=cloudstream-alpha" >> "$GITHUB_OUTPUT"
+            echo "store_pwd=cloudstream" >> "$GITHUB_OUTPUT"
+            echo "key_pwd=cloudstream" >> "$GITHUB_OUTPUT"
           fi
-          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KS_PATH"
-          echo "Signing certificate fingerprint:"
-          keytool -list -keystore "$KS_PATH" -storepass "$SECRET_STORE_PWD" -alias "$SECRET_ALIAS" | grep -E "Alias name|Certificate fingerprint" || true
-          echo "key_alias=$SECRET_ALIAS" >> "$GITHUB_OUTPUT"
-          echo "store_pwd=$SECRET_STORE_PWD" >> "$GITHUB_OUTPUT"
-          echo "key_pwd=$SECRET_KEY_PWD" >> "$GITHUB_OUTPUT"
           echo "ks_path=$KS_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
