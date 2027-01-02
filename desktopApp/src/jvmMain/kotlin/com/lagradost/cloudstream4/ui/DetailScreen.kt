@@ -745,7 +745,7 @@ fun DetailScreen(
             },
             onCopy = { text, msg ->
                 scope.launch {
-                    clipboard.setPlainText("CloudStream", text)
+                    clipboard.setPlainText("Lumora", text)
                     onNotify(msg)
                 }
             },

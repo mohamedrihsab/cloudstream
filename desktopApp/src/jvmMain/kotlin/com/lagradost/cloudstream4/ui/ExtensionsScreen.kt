@@ -118,9 +118,9 @@ fun ExtensionsScreen(
                     showAddRepo = repoList.isNotEmpty() || pluginList.isNotEmpty(),
                     onImport = {
                         val file = DesktopPaths.pickFile(
-                            title = "Import CloudStream Plugin",
+                            title = "Import Lumora Plugin",
                             extensions = listOf("jar", "cs3"),
-                            description = "CloudStream Plugins",
+                            description = "Lumora Plugins",
                         ) ?: return@ExtensionsHeaderActions
                         scope.launch {
                             repoManager.importLocalPlugin(file)
@@ -250,7 +250,7 @@ fun ExtensionsScreen(
                     EmptyStateView(
                         icon = Res.drawable.ic_nav_extensions,
                         title = "No repositories added yet",
-                        description = "Add a CloudStream repository URL (https://.../repo.json or cloudstreamrepo://) or import a local JVM plugin.",
+                        description = "Add a repository URL (https://.../repo.json or cloudstreamrepo://) or import a local JVM plugin.",
                         actionLabel = "Add Repository",
                         onAction = { viewModel.onAction(ExtensionsAction.SetRepositoryDialog(AddRepositoryDialog())) },
                     )

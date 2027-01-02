@@ -12,14 +12,14 @@ import java.util.concurrent.TimeUnit
 object Build {
     @JvmField val MANUFACTURER: String = "Desktop"
     @JvmField val MODEL: String = System.getProperty("os.name").orEmpty().ifBlank { "JVM" }
-    @JvmField val BRAND: String = "CloudStream"
+    @JvmField val BRAND: String = "Lumora"
     @JvmField val DEVICE: String = "desktop"
-    @JvmField val PRODUCT: String = "CloudStreamDesktop"
+    @JvmField val PRODUCT: String = "LumoraDesktop"
     @JvmField val HARDWARE: String = "jvm"
     @JvmField val BOARD: String = "desktop"
     @JvmField val BOOTLOADER: String = "unknown"
-    @JvmField val DISPLAY: String = "CloudStreamDesktop"
-    @JvmField val FINGERPRINT: String = "CloudStream/desktop:14/REL/1:user/release-keys"
+    @JvmField val DISPLAY: String = "LumoraDesktop"
+    @JvmField val FINGERPRINT: String = "Lumora/desktop:14/REL/1:user/release-keys"
     @JvmField val HOST: String = "desktop"
     @JvmField val ID: String = "REL"
     @JvmField val TAGS: String = "release-keys"
@@ -136,7 +136,7 @@ open class Handler(looper: Looper? = null) {
 
     companion object {
         private val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
-            Thread(runnable, "CloudStream-AndroidHandler").apply { isDaemon = true }
+            Thread(runnable, "Lumora-AndroidHandler").apply { isDaemon = true }
         }
     }
 }

@@ -254,7 +254,7 @@ private fun SetupHeader(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Welcome to CloudStream Desktop",
+                text = "Welcome to Lumora Desktop",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
@@ -280,7 +280,7 @@ private fun SetupAppearanceStep(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4)) {
         Text(
-            text = "Choose how CloudStream looks. Pick one of 4 clear theme modes and an accent color.",
+            text = "Choose how Lumora looks. Pick one of 4 clear theme modes and an accent color.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -320,7 +320,7 @@ private fun SetupContentStep(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(DesktopTokens.Space4)) {
         Text(
-            text = "Select the types of content and extensions you want shown in CloudStream.",
+            text = "Select the types of content and extensions you want shown in Lumora.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

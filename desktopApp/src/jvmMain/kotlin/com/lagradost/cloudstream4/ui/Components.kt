@@ -884,7 +884,7 @@ fun PlayStreamDialog(
                             onPlay(
                                 PlaybackRequest(
                                     url = url.trim(),
-                                    title = title.ifBlank { "CloudStream" },
+                                    title = title.ifBlank { "Lumora" },
                                     referer = referer.trim().takeIf { it.isNotEmpty() },
                                     userAgent = userAgent.trim().takeIf { it.isNotEmpty() },
                                     subtitleUrl = subtitleUrl.trim().takeIf { it.isNotEmpty() },

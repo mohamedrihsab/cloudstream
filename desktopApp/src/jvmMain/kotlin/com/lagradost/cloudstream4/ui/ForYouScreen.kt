@@ -388,7 +388,7 @@ fun ForYouScreen(
                         description = if (isFiltered) {
                             "Watch or search a few ${uiState.selectedCategory.label.lowercase()} titles to train your local feed—or explore them right now in Search."
                         } else {
-                            "Watch, search, or open a few titles so CloudStream can analyze your genres, actors, languages, and eras locally on this device."
+                            "Watch, search, or open a few titles so Lumora can analyze your genres, actors, languages, and eras locally on this device."
                         },
                         actionLabel = if (isFiltered) "Explore ${uiState.selectedCategory.label} in Search" else "Analyze Now",
                         onAction = {

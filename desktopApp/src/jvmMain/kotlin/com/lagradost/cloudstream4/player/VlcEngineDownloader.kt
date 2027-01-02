@@ -108,7 +108,7 @@ object VlcEngineDownloader {
                 connectTimeout = 20_000
                 readTimeout = 45_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "CloudStream-Desktop/${com.lagradost.cloudstream4.DesktopAppInfo.VERSION}")
+                setRequestProperty("User-Agent", "Lumora-Desktop/${com.lagradost.cloudstream4.DesktopAppInfo.VERSION}")
             }
             try {
                 val code = conn.responseCode

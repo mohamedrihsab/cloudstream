@@ -401,7 +401,7 @@ fun SettingsScreen(
                 SwitchPreferenceWidget(
                     title = "Use Inbuilt Media Player",
                     subtitle = if (playerKind == DesktopPlayerKind.Inbuilt) {
-                        "Playing inside CloudStream with built-in subtitle, audio, quality & On-Screen Mini (PiP) controls"
+                        "Playing inside Lumora with built-in subtitle, audio, quality & On-Screen Mini (PiP) controls"
                     } else {
                         "Currently using external player (${playerKind.displayName})"
                     },
@@ -595,8 +595,8 @@ fun SettingsScreen(
                     icon = painterResource(Res.drawable.ic_folder_open),
                     onPreferenceClick = {
                         val dest = DesktopPaths.pickSaveFile(
-                            title = "Export CloudStream Backup",
-                            suggestedName = "cloudstream-desktop-backup.json",
+                            title = "Export Lumora Backup",
+                            suggestedName = "lumora-desktop-backup.json",
                             extension = "json",
                         )
                         if (dest != null) {
@@ -624,7 +624,7 @@ fun SettingsScreen(
                     icon = painterResource(Res.drawable.ic_folder_open),
                     onPreferenceClick = {
                         val src = DesktopPaths.pickFile(
-                            title = "Import CloudStream Backup",
+                            title = "Import Lumora Backup",
                             extensions = listOf("json"),
                             description = "JSON Backup",
                         )
@@ -671,7 +671,7 @@ fun SettingsScreen(
             item {
                 SwitchPreferenceWidget(
                     title = "Auto-check Updates on Startup",
-                    subtitle = "Automatically check GitHub releases for new CloudStream Desktop versions",
+                    subtitle = "Automatically check GitHub releases for new Lumora Desktop versions",
                     checked = autoCheckUpdates,
                     onCheckedChanged = { enabled ->
                         autoCheckUpdates = enabled
@@ -696,7 +696,7 @@ fun SettingsScreen(
                                 }
                                 is UpdateCheckResult.UpToDate -> {
                                     updateStatusText = "You're up to date (v${DesktopAppInfo.VERSION})"
-                                    onNotify("CloudStream Desktop is up to date (v${DesktopAppInfo.VERSION})")
+                                    onNotify("Lumora Desktop is up to date (v${DesktopAppInfo.VERSION})")
                                 }
                                 is UpdateCheckResult.Failed -> {
                                     updateStatusText = result.message
@@ -738,7 +738,7 @@ fun SettingsScreen(
             }
             item {
                 TextPreferenceWidget(
-                    title = "CloudStream Desktop",
+                    title = "Lumora Desktop",
                     subtitle = "Version ${DesktopAppInfo.VERSION}, ${System.getProperty("os.name")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}",
                     icon = painterResource(Res.drawable.ic_open_in_new),
                     onPreferenceClick = {

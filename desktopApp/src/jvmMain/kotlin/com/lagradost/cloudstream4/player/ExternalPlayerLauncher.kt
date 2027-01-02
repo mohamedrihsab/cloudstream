@@ -25,7 +25,7 @@ data class DetectedPlayer(
 
 data class PlaybackRequest(
     val url: String,
-    val title: String = "CloudStream",
+    val title: String = "Lumora",
     val referer: String? = null,
     val userAgent: String? = null,
     val headers: Map<String, String> = emptyMap(),

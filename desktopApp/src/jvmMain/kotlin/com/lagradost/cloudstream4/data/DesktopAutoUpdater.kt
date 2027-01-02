@@ -156,7 +156,7 @@ object DesktopAutoUpdater {
                 connectTimeout = 12_000
                 readTimeout = 15_000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "CloudStream-Desktop/$currentVersion")
+                setRequestProperty("User-Agent", "Lumora-Desktop/$currentVersion")
             }
             try {
                 val code = conn.responseCode
@@ -192,7 +192,7 @@ object DesktopAutoUpdater {
                     connectTimeout = 20_000
                     readTimeout = 60_000
                     instanceFollowRedirects = false
-                    setRequestProperty("User-Agent", "CloudStream-Desktop/${DesktopAppInfo.VERSION}")
+                    setRequestProperty("User-Agent", "Lumora-Desktop/${DesktopAppInfo.VERSION}")
                 }
                 try {
                     val code = conn.responseCode

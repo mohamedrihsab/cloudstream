@@ -71,11 +71,11 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Dmg, TargetFormat.Deb)
-            packageName = "CloudStream"
+            packageName = "Lumora"
             packageVersion = "4.9.6"
-            description = "CloudStream Desktop - Cross-platform media discovery and streaming client"
-            vendor = "CloudStream"
-            copyright = "Copyright (C) CloudStream (GPL-3.0)"
+            description = "Lumora Desktop - Cross-platform media discovery and streaming client"
+            vendor = "Lumora"
+            copyright = "Copyright (C) Lumora (GPL-3.0)"
             appResourcesRootDir.set(project.file("src/appResources"))
             includeAllModules = false
             modules(
@@ -102,11 +102,11 @@ compose.desktop {
 
             val iconsRoot = project.file("src/desktop-icons")
             macOS {
-                bundleID = "com.lagradost.cloudstream4"
+                bundleID = "app.lumora.stream"
             }
             windows {
                 iconFile.set(iconsRoot.resolve("icon-windows.ico"))
-                menuGroup = "CloudStream"
+                menuGroup = "Lumora"
                 dirChooser = true
                 perUserInstall = true
                 shortcut = true
@@ -117,7 +117,7 @@ compose.desktop {
             linux {
                 iconFile.set(iconsRoot.resolve("icon-linux.png"))
                 menuGroup = "AudioVideo"
-                packageName = "cloudstream"
+                packageName = "lumora"
             }
         }
     }

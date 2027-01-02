@@ -79,7 +79,7 @@ fun main() {
         runCatching { tasteStore.flush() }
         runCatching { DesktopStorage.flushAsyncWrites() }
         runCatching { WindowsNativeBridge.shutdown() }
-    }, "cloudstream-shutdown"))
+    }, "lumora-shutdown"))
 
     application {
         LaunchedEffect(Unit) {
@@ -165,7 +165,7 @@ fun main() {
             },
             state = windowState,
             alwaysOnTop = isAlwaysOnTop,
-            title = stringResource(Res.string.app_name),
+            title = "Lumora",
             icon = painterResource(Res.drawable.default_icon),
         ) {
             LaunchedEffect(Unit) {

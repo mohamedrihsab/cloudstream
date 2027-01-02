@@ -701,7 +701,7 @@ private fun SidebarNav(
                     ) {
                         Icon(
                             painter = painterResource(Res.drawable.ic_cs_logo),
-                            contentDescription = "CloudStream",
+                            contentDescription = "Lumora",
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(22.dp),
                         )
@@ -709,7 +709,7 @@ private fun SidebarNav(
                     if (!compact) {
                         Column {
                             Text(
-                                text = "CloudStream",
+                                text = "Lumora",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onBackground,
