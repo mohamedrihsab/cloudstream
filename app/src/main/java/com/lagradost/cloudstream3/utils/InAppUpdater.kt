@@ -39,10 +39,10 @@ import java.io.InputStreamReader
 
 object InAppUpdater {
     private const val GITHUB_USER_NAME = "mohamedrihsab"
-    private const val GITHUB_REPO = "cloudstream"
+    private const val GITHUB_REPO = "lumora"
     private const val PRERELEASE_TAG = "Android-v4-alpha"
 
-    private const val PRERELEASE_PACKAGE_NAME = "com.lagradost.cloudstream3.prerelease"
+    private const val PRERELEASE_PACKAGE_NAME = "app.lumora.stream.prerelease"
     private const val LOG_TAG = "InAppUpdater"
 
     @Serializable
@@ -189,7 +189,7 @@ object InAppUpdater {
     private suspend fun Activity.downloadUpdate(url: String): Boolean {
         try {
             Log.d(LOG_TAG, "Downloading update: $url")
-            val appUpdateName = "CloudStream"
+            val appUpdateName = "Lumora"
             val appUpdateSuffix = "apk"
 
             // Delete all old updates

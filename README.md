@@ -1,8 +1,8 @@
-# CloudStream (Unofficial Fork)
+# Lumora
 
-> **Unofficial Fork Notice:** This repository (`mohamedrihsab/cloudstream`) is an **unofficial fork** of [recloudstream/cloudstream](https://github.com/recloudstream/cloudstream), maintained by [mohamedrihsab](https://github.com/mohamedrihsab). It is **not** affiliated with, maintained by, or endorsed by the official CloudStream team.
+> **Unofficial Fork Notice:** This repository (`mohamedrihsab/lumora`) is an **unofficial fork** of [recloudstream/cloudstream](https://github.com/recloudstream/cloudstream), maintained by [mohamedrihsab](https://github.com/mohamedrihsab). It is **not** affiliated with, maintained by, or endorsed by the official CloudStream team.
 >
-> This fork includes an **early-stage native Windows Desktop app** (`:desktopApp`) built with Compose Multiplatform (JVM).
+> **Lumora** features a Liquid Glass Android app (`app.lumora.stream.prerelease`) and an **early-stage native Windows Desktop app** (`:desktopApp`) built with Compose Multiplatform (JVM).
 
 **Warning: By default, this app does not provide any video sources; you have to install extensions or add repositories to add functionality to the app.**
 
@@ -10,13 +10,8 @@
 
 | Platform | Package | Status |
 | --- | --- | --- |
-| **Windows (x64)** | [CloudStream-4.9.2.exe](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.2/CloudStream-4.9.2.exe) (Installer) | Early Stage (Pre-release) |
-| **Windows (x64)** | [CloudStream-windows-x64-portable.zip](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.2/CloudStream-windows-x64-portable.zip) (Portable) | Early Stage (Pre-release) |
-| **Windows (x64)** | [CloudStream-4.9.2.msi](https://github.com/mohamedrihsab/cloudstream/releases/download/desktop-v4.9.2/CloudStream-4.9.2.msi) (MSI Installer) | Early Stage (Pre-release) |
-| **Android (Upstream)** | [app-prerelease-release.apk](https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk) | Official upstream release |
-
-### Official Cloudstream Downloads
-<p align="left"><a href="https://github.com/recloudstream/cloudstream/releases/download/pre-release/app-prerelease-release.apk"><img src=".github/images/download-cloudstream-pre.png" alt="Download Cloudstream Pre-Release" width=430/></a></p>
+| **Android (Alpha)** | [Lumora-Android-v4-alpha.apk](https://github.com/mohamedrihsab/lumora/releases/tag/Android-v4-alpha) | Pre-release (`app.lumora.stream.prerelease`) |
+| **Windows (x64)** | [Releases](https://github.com/mohamedrihsab/lumora/releases) | Early Stage (Pre-release) |
 
 [![Discord](https://invidget.switchblade.xyz/5Hus6fM)](https://discord.gg/5Hus6fM)
 
@@ -65,7 +60,7 @@ Requires **JDK 21**:
 .\gradlew.bat :desktopApp:createDistributable
 ```
 
-All releases for the Windows desktop app are published on the [Releases page](https://github.com/mohamedrihsab/cloudstream/releases).
+All releases for the Windows desktop app are published on the [Releases page](https://github.com/mohamedrihsab/lumora/releases).
 
 ---
 

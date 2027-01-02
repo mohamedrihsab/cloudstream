@@ -74,17 +74,17 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             TAG_NAME="Android-v4-alpha"
           fi
-          OUT_NAME="CloudStream-${TAG_NAME}.apk"
+          OUT_NAME="Lumora-${TAG_NAME}.apk"
           cp app/build/outputs/apk/prerelease/release/app-prerelease-release.apk "$OUT_NAME"
           ls -lh "$OUT_NAME"
           echo "apk_file=$OUT_NAME" >> "$GITHUB_OUTPUT"
           echo "release_tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
-          echo "release_title=$(echo "$TAG_NAME" | tr '-' ' ')" >> "$GITHUB_OUTPUT"
+          echo "release_title=Lumora $(echo "$TAG_NAME" | tr '-' ' ')" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v7
         with:
-          name: cloudstream-android-alpha
+          name: lumora-android-alpha
           path: "${{ steps.apk.outputs.apk_file }}"
 
       - name: Publish GitHub Pre-release
@@ -105,4 +105,4 @@ jobs:
             - **Persistent Signing**: Enforced repository keystore signing so future updates install in place with zero signature conflicts.
             - **Extension & Source Reliability**: Fixed jsDelivr `refs/heads/` conversion, added raw-URL fallback and `PK` ZIP magic-byte checks, loaded cached plugins into `APIHolder`, and rolled back partial failed registrations.
             - **TMDB-Powered For You**: Uses clean TMDB metadata with title sanitization (`TitleSanitizer`) and NSFW filtering.
-            - **Auto-Updates**: Configured to check `${{ steps.apk.outputs.release_tag }}` on `mohamedrihsab/cloudstream`.
+            - **Auto-Updates**: Configured to check `${{ steps.apk.outputs.release_tag }}` on `mohamedrihsab/lumora`.

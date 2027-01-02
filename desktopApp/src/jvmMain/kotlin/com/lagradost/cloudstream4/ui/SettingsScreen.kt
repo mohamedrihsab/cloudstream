@@ -742,7 +742,7 @@ fun SettingsScreen(
                     subtitle = "Version ${DesktopAppInfo.VERSION}, ${System.getProperty("os.name")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}",
                     icon = painterResource(Res.drawable.ic_open_in_new),
                     onPreferenceClick = {
-                        DesktopPaths.openUrl("https://github.com/mohamedrihsab/cloudstream")
+                        DesktopPaths.openUrl("https://github.com/mohamedrihsab/lumora")
                     },
                 )
             }

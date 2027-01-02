@@ -43,7 +43,7 @@ object GithubReleases : GithubRepository {
     )
 
     const val APK_USERNAME = "mohamedrihsab"
-    const val APK_REPOSITORY = "cloudstream"
+    const val APK_REPOSITORY = "lumora"
     const val APK_PRERELEASE = "Android-v4-alpha"
     const val APK_CONTENT_TYPE = "application/vnd.android.package-archive"
 
