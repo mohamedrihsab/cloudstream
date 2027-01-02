@@ -199,4 +199,33 @@ class AndroidStabilityAndThemeTest {
             ),
         )
     }
+
+    @Test
+    fun repositoryManagerStripsRefsHeadsForJsDelivrAndValidatesZipMagic() {
+        val rm = com.lagradost.cloudstream3.plugins.RepositoryManager
+        assertEquals(
+            "https://cdn.jsdelivr.net/gh/phisher98/cloudstream-extensions-phisher@builds/repo.json",
+            rm.toJsDelivrUrl(
+                "https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json",
+            ),
+        )
+        assertEquals(
+            "https://cdn.jsdelivr.net/gh/NivinCNC/CNCVerse-Cloud-Stream-Extension@builds/CNC.json",
+            rm.toJsDelivrUrl(
+                "https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/builds/CNC.json",
+            ),
+        )
+
+        val validZip = java.io.File.createTempFile("cs3_valid_", ".cs3")
+        val htmlError = java.io.File.createTempFile("cs3_html_", ".cs3")
+        try {
+            validZip.writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00))
+            htmlError.writeText("<!DOCTYPE html><html><body>404</body></html>")
+            assertTrue(rm.isValidZipFile(validZip))
+            assertFalse(rm.isValidZipFile(htmlError))
+        } finally {
+            validZip.delete()
+            htmlError.delete()
+        }
+    }
 }

@@ -121,12 +121,41 @@ object RepositoryManager {
         return "sha256-" + digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /* Convert raw.githubusercontent.com urls to cdn.jsdelivr.net if enabled in settings */
-    fun convertRawGitUrl(url: String): String {
-        if (getKey<Boolean>(context!!.getString(R.string.jsdelivr_proxy_key)) != true) return url
+    /**
+     * Converts a raw.githubusercontent.com URL to cdn.jsdelivr.net while stripping
+     * `refs/heads/` / `refs/tags/` prefixes that break jsDelivr branch lookups.
+     */
+    internal fun toJsDelivrUrl(url: String): String {
         val match = GH_REGEX.find(url) ?: return url
         val (user, repo, rest) = match.destructured
-        return "https://cdn.jsdelivr.net/gh/$user/$repo@$rest"
+        val cleanRest = rest
+            .removePrefix("refs/heads/")
+            .removePrefix("refs/tags/")
+        return "https://cdn.jsdelivr.net/gh/$user/$repo@$cleanRest"
+    }
+
+    /** Returns true when [file] starts with a valid ZIP/CS3 local-file signature (`PK`). */
+    internal fun isValidZipFile(file: File): Boolean {
+        if (!file.exists() || file.length() < 4L) return false
+        return try {
+            file.inputStream().use { input ->
+                val b0 = input.read()
+                val b1 = input.read()
+                val b2 = input.read()
+                val b3 = input.read()
+                b0 == 0x50 && b1 == 0x4B &&
+                    ((b2 == 0x03 && b3 == 0x04) || (b2 == 0x05 && b3 == 0x06) || (b2 == 0x07 && b3 == 0x08))
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /* Convert raw.githubusercontent.com urls to cdn.jsdelivr.net if enabled in settings */
+    fun convertRawGitUrl(url: String): String {
+        val ctx = context ?: return url
+        if (getKey<Boolean>(ctx.getString(R.string.jsdelivr_proxy_key)) != true) return url
+        return toJsDelivrUrl(url)
     }
 
     suspend fun parseRepoUrl(url: String): String? {
@@ -160,17 +189,23 @@ object RepositoryManager {
 
     suspend fun parseRepository(url: String): Repository? {
         return safeAsync {
-            // Take manifestVersion and such into account later
-            val response = app.get(convertRawGitUrl(url), cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            val primaryUrl = convertRawGitUrl(url)
+            var response = app.get(primaryUrl, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            if ((!response.isSuccessful || response.text.trimStart().startsWith("<")) && primaryUrl != url) {
+                response = app.get(url, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            }
             if (!response.isSuccessful || response.text.trimStart().startsWith("<")) return@safeAsync null
             response.parsedSafe<Repository>()
         }
     }
 
     private suspend fun parsePlugins(pluginUrls: String): List<SitePlugin> {
-        // Take manifestVersion and such into account later
         return try {
-            val response = app.get(convertRawGitUrl(pluginUrls), cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            val primaryUrl = convertRawGitUrl(pluginUrls)
+            var response = app.get(primaryUrl, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            if ((!response.isSuccessful || response.text.trimStart().startsWith("<")) && primaryUrl != pluginUrls) {
+                response = app.get(pluginUrls, cacheTime = 15, cacheUnit = TimeUnit.MINUTES)
+            }
             if (!response.isSuccessful || response.text.trimStart().startsWith("<")) return emptyList()
             response.parsedSafe<Array<SitePlugin>>()?.toList() ?: emptyList()
         } catch (t: Throwable) {
@@ -204,40 +239,60 @@ object RepositoryManager {
 
             // Prevent corrupting the plugin file if the operation fails
             val tempFile = File.createTempFile(file.name, ".tmp", context.cacheDir)
-
-            val body = app.get(convertRawGitUrl(pluginUrl)).okhttpResponse.body
-
-            body.byteStream().use { body ->
-                tempFile.outputStream().use { fileSteam ->
-                    body.copyTo(fileSteam)
-                }
-            }
-
-            if (expectedFileHash != null) {
-                val downloadHash = sha256(tempFile)
-                if (expectedFileHash != downloadHash) {
-                    tempFile.delete()
-                    throw IllegalStateException("Extension hash mismatch when validating '${file.name}'! Expected: '$expectedFileHash', got: '$downloadHash'.")
-                }
-            }
-
-            // We prefer the operation to be atomic
             try {
-                Files.move(
-                    tempFile.toPath(),
-                    file.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(
-                    tempFile.toPath(),
-                    file.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING
-                )
-            }
+                val primaryUrl = convertRawGitUrl(pluginUrl)
+                var response = app.get(primaryUrl)
+                if (!response.isSuccessful && primaryUrl != pluginUrl) {
+                    response.okhttpResponse.close()
+                    response = app.get(pluginUrl)
+                }
+                if (!response.isSuccessful) {
+                    response.okhttpResponse.close()
+                    throw IllegalStateException("HTTP ${response.code} when downloading '${file.name}'.")
+                }
 
-            file
+                response.okhttpResponse.body.byteStream().use { bodyStream ->
+                    tempFile.outputStream().use { fileStream ->
+                        bodyStream.copyTo(fileStream)
+                    }
+                }
+
+                if (!isValidZipFile(tempFile)) {
+                    throw IllegalStateException("Downloaded file '${file.name}' is not a valid extension archive.")
+                }
+
+                if (expectedFileHash != null) {
+                    val downloadHash = sha256(tempFile)
+                    if (expectedFileHash != downloadHash) {
+                        throw IllegalStateException("Extension hash mismatch when validating '${file.name}'! Expected: '$expectedFileHash', got: '$downloadHash'.")
+                    }
+                }
+
+                if (file.exists() && !file.canWrite()) {
+                    file.setWritable(true)
+                }
+
+                // We prefer the operation to be atomic
+                try {
+                    Files.move(
+                        tempFile.toPath(),
+                        file.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE
+                    )
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(
+                        tempFile.toPath(),
+                        file.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING
+                    )
+                }
+
+                file
+            } catch (t: Throwable) {
+                tempFile.delete()
+                throw t
+            }
         }
     }
 

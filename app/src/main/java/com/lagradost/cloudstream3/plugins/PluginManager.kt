@@ -695,6 +695,20 @@ object PluginManager {
             true
         } catch (e: Throwable) {
             if (registeredInMaps) {
+                safe {
+                    APIHolder.apis.filter { api -> api.sourcePlugin == filePath }.forEach {
+                        removePluginMapping(it)
+                    }
+                    APIHolder.allProviders.withLock {
+                        APIHolder.allProviders.removeAll { provider -> provider.sourcePlugin == filePath }
+                    }
+                    extractorApis.withLock {
+                        extractorApis.removeAll { provider -> provider.sourcePlugin == filePath }
+                    }
+                    VideoClickActionHolder.allVideoClickActions.withLock {
+                        VideoClickActionHolder.allVideoClickActions.removeAll { action -> action.sourcePlugin == filePath }
+                    }
+                }
                 synchronized(plugins) { plugins.remove(filePath) }
                 registeredLoader?.let { l -> synchronized(classLoaders) { classLoaders.remove(l) } }
                 registeredUrlKey?.let { u -> synchronized(urlPlugins) { urlPlugins.remove(u) } }

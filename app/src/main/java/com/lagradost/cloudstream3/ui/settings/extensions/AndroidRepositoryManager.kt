@@ -78,11 +78,19 @@ object AndroidRepositoryManager : RepositoryManager {
                 throw ErrorLoadingException(activity.getString(R.string.error_invalid_url))
             }
 
-            val repoResponse = app.get(
-                url = convertRawGitUrl(url),
+            val primaryRepoUrl = convertRawGitUrl(url)
+            var repoResponse = app.get(
+                url = primaryRepoUrl,
                 cacheTime = 15,
                 cacheUnit = TimeUnit.MINUTES
             )
+            if ((!repoResponse.isSuccessful || repoResponse.text.trimStart().startsWith("<")) && primaryRepoUrl != url) {
+                repoResponse = app.get(
+                    url = url,
+                    cacheTime = 15,
+                    cacheUnit = TimeUnit.MINUTES
+                )
+            }
             if (!repoResponse.isSuccessful || repoResponse.text.trimStart().startsWith("<")) {
                 throw ErrorLoadingException(activity.getString(R.string.error_invalid_data))
             }
@@ -109,11 +117,19 @@ object AndroidRepositoryManager : RepositoryManager {
 
             val plugins = parsedRepository.pluginLists.cmap { pluginListUrl ->
                 /** This should really be a list of size ~ 1 */
-                val listResponse = app.get(
-                    url = convertRawGitUrl(pluginListUrl),
+                val primaryListUrl = convertRawGitUrl(pluginListUrl)
+                var listResponse = app.get(
+                    url = primaryListUrl,
                     cacheTime = 15,
                     cacheUnit = TimeUnit.MINUTES
                 )
+                if ((!listResponse.isSuccessful || listResponse.text.trimStart().startsWith("<")) && primaryListUrl != pluginListUrl) {
+                    listResponse = app.get(
+                        url = pluginListUrl,
+                        cacheTime = 15,
+                        cacheUnit = TimeUnit.MINUTES
+                    )
+                }
                 if (!listResponse.isSuccessful || listResponse.text.trimStart().startsWith("<")) {
                     emptyArray()
                 } else {
@@ -177,7 +193,9 @@ object AndroidRepositoryManager : RepositoryManager {
         source: PluginDownloadSource,
         downloadProgress: (Long, Long?) -> Unit
     ): String = withContext(Dispatchers.IO) {
-        val context = CommonActivity.activity ?: throw ErrorLoadingException("No activity found")
+        val context = CommonActivity.activity
+            ?: com.lagradost.cloudstream3.CloudStreamApp.context
+            ?: throw ErrorLoadingException("No context found")
         val file = getPluginPath(
             context = context,
             internalName = source.internalName,
@@ -185,49 +203,84 @@ object AndroidRepositoryManager : RepositoryManager {
         )
 
         /**
-         * Before we do anything that needs a network connection,
-         * we actually check if we need to update it
-         *
-         * Because if the file digest is correct, then why do we need to do a network connection?
-         * */
-        if (isFileDigest(file, source.digest)) {
-            return@withContext file.absolutePath
-        }
-
-        val tempFile = File.createTempFile(file.name, ".tmp", context.cacheDir)
-
-        tempFile.outputStream().use { writeStream ->
-            app.get(convertRawGitUrl(source.pluginUrl)).body.use { body ->
-                val readStream = body.byteStream()
-                ApkUpdater.transfer(
-                    writeStream = writeStream,
-                    readStream = readStream,
-                    length = source.size,
-                    downloadProgress = downloadProgress,
-                    digest = source.digest
+         * Skip re-downloading if the exact file digest is already on disk,
+         * but still ensure the plugin is actually loaded into APIHolder.
+         */
+        if (isFileDigest(file, source.digest) &&
+            com.lagradost.cloudstream3.plugins.RepositoryManager.isValidZipFile(file)
+        ) {
+            val loaded = PluginManager.loadPlugin(
+                context = context,
+                file = file,
+                data = PluginData(
+                    internalName = source.internalName,
+                    url = source.pluginUrl,
+                    isOnline = true,
+                    filePath = file.absolutePath,
+                    version = PLUGIN_VERSION_NOT_SET
                 )
+            )
+            if (loaded) {
+                return@withContext file.absolutePath
             }
         }
 
-        // Always load the plugin
-        unloadPlugin(file.absolutePath)
-
-        file.delete() // delete if we somehow already have this downloaded?
-        file.parentFile?.mkdirs() // make the directories as Files.move needs this to work
-
+        val tempFile = File.createTempFile(file.name, ".tmp", context.cacheDir)
         try {
-            Files.move(
-                tempFile.toPath(),
-                file.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE
-            )
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(
-                tempFile.toPath(),
-                file.toPath(),
-                StandardCopyOption.REPLACE_EXISTING
-            )
+            val primaryUrl = convertRawGitUrl(source.pluginUrl)
+            var response = app.get(primaryUrl)
+            if (!response.isSuccessful && primaryUrl != source.pluginUrl) {
+                response.okhttpResponse.close()
+                response = app.get(source.pluginUrl)
+            }
+            if (!response.isSuccessful) {
+                response.okhttpResponse.close()
+                throw ErrorLoadingException("HTTP ${response.code} downloading ${source.internalName}")
+            }
+
+            tempFile.outputStream().use { writeStream ->
+                response.body.use { body ->
+                    val readStream = body.byteStream()
+                    ApkUpdater.transfer(
+                        writeStream = writeStream,
+                        readStream = readStream,
+                        length = source.size,
+                        downloadProgress = downloadProgress,
+                        digest = source.digest
+                    )
+                }
+            }
+
+            if (!com.lagradost.cloudstream3.plugins.RepositoryManager.isValidZipFile(tempFile)) {
+                throw ErrorLoadingException("Invalid extension archive for ${source.internalName}")
+            }
+
+            // Always load the plugin
+            unloadPlugin(file.absolutePath)
+
+            if (file.exists() && !file.canWrite()) {
+                file.setWritable(true)
+            }
+            file.delete()
+            file.parentFile?.mkdirs()
+
+            try {
+                Files.move(
+                    tempFile.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    tempFile.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } catch (t: Throwable) {
+            tempFile.delete()
+            throw t
         }
 
         val result = PluginManager.loadPlugin(
