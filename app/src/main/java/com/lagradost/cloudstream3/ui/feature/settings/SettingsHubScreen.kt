@@ -340,7 +340,7 @@ fun SettingsHubScreen(
                     .padding(vertical = 8.dp),
             ) {
                 Text(
-                    text = "CloudStream ${BuildConfig.VERSION_NAME}",
+                    text = "Lumora ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.foregroundDim,
                 )

@@ -97,13 +97,12 @@ jobs:
           files: |
             ${{ steps.apk.outputs.apk_file }}
           body: |
-            Android v4 Alpha pre-release build (non-debug, `com.lagradost.cloudstream3.prerelease`).
+            **Lumora Alpha** pre-release build (non-debug, `app.lumora.stream.prerelease`).
 
             ### Highlights
-            - **Download Stream Picker**: Select quality, language, and file size before downloading (with live HEAD probing for direct streams).
-            - **Download Confirmation Dialog**: Direct **Go to Downloads** button after queueing a download.
-            - **For You Overhaul**: Shows title details only (provider-free, cross-title deduplicated) and opens Search immediately so you pick your preferred source.
-            - **Faster For You Loading**: Progressive rail streaming, 10x concurrency, 2.5s timeout, single main tab per provider, and 15-minute cache.
-            - **Stability & Player Fixes**: Fixed Back button closing app from player, added HLS auto-detection & retry on error 3003, fixed plugin ZipFile leaks & scroll crashes, guarded Coil null/blank URLs, and fixed 404 updater parsing.
-            - **Search & Theme Studio**: Compact/Tiles/List view modes with collapsible provider sections, renamed Theme Studio finishes, removed non-working Optics & Low-power options, and added date-gated seasonal snowflakes (Dec 20 – Jan 15).
+            - **Rebranded as Lumora** (`app.lumora.stream.prerelease`) with new Liquid Glass launcher icon (internal `com.lagradost.cloudstream3` namespace preserved for 100% `.cs3` extension compatibility).
+            - **Search Back Fix**: System back and edge-swipe dismiss the Search overlay cleanly instead of exiting the app.
+            - **Persistent Signing**: Enforced repository keystore signing so future updates install in place with zero signature conflicts.
+            - **Extension & Source Reliability**: Fixed jsDelivr `refs/heads/` conversion, added raw-URL fallback and `PK` ZIP magic-byte checks, loaded cached plugins into `APIHolder`, and rolled back partial failed registrations.
+            - **TMDB-Powered For You**: Uses clean TMDB metadata with title sanitization (`TitleSanitizer`) and NSFW filtering.
             - **Auto-Updates**: Configured to check `${{ steps.apk.outputs.release_tag }}` on `mohamedrihsab/cloudstream`.
