@@ -17,5 +17,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "CloudStream"
+rootProject.name = "Lumora"
 include(":app", ":shared", ":library", ":docs", ":desktopApp")

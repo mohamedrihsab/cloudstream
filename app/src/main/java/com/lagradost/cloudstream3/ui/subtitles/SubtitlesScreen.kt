@@ -47,7 +47,7 @@ import com.lagradost.cloudstream3.ui.subtitles.SubtitlesFragment.Companion.subti
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.AppUtils.toJsonLiteral
 import com.lagradost.cloudstream3.utils.SubtitleHelper.languages
-import com.lagradost.cloudstream4.compose.ActionDialog
+import app.lumora.stream.compose.ActionDialog
 import com.mihon.common.preference.AndroidPreferenceStore
 import com.mihon.common.preference.DataPreferenceStore
 import com.mihon.common.preference.StatePreferenceStore

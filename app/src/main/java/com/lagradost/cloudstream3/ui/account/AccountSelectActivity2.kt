@@ -25,10 +25,10 @@ import com.lagradost.cloudstream3.utils.DataStoreHelper.Account
 import com.lagradost.cloudstream3.utils.UIHelper.enableEdgeToEdgeCompat
 import com.lagradost.cloudstream3.utils.UIHelper.openActivity
 import com.lagradost.cloudstream3.utils.UIHelper.setNavigationBarColorCompat
-import com.lagradost.cloudstream4.AppSettings
-import com.lagradost.cloudstream4.compose.CloudStreamThemeAppSettings
-import com.lagradost.cloudstream4.state.SearchableData
-import com.lagradost.cloudstream4.state.sortByInt
+import app.lumora.stream.AppSettings
+import app.lumora.stream.compose.CloudStreamThemeAppSettings
+import app.lumora.stream.state.SearchableData
+import app.lumora.stream.state.sortByInt
 import kotlinx.collections.immutable.persistentMapOf
 
 class AccountSelectActivity2 : FragmentActivity(), BiometricCallback {

@@ -20,12 +20,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lagradost.cloudstream4.compose.WhiteIconButton
-import com.lagradost.cloudstream4.generated.resources.Res
-import com.lagradost.cloudstream4.generated.resources.action_bar_up_description
-import com.lagradost.cloudstream4.generated.resources.arrow_back
-import com.lagradost.cloudstream4.generated.resources.cancel
-import com.lagradost.cloudstream4.generated.resources.close
+import app.lumora.stream.compose.WhiteIconButton
+import app.lumora.stream.generated.resources.Res
+import app.lumora.stream.generated.resources.action_bar_up_description
+import app.lumora.stream.generated.resources.arrow_back
+import app.lumora.stream.generated.resources.cancel
+import app.lumora.stream.generated.resources.close
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 

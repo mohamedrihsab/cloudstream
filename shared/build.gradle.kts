@@ -9,7 +9,7 @@ plugins {
 kotlin {
     android {
         // Must be unique
-        namespace = "com.lagradost.cloudstream4"
+        namespace = "app.lumora.stream"
         compileSdk = libs.versions.compileSdk.get().toInt()
         minSdk = libs.versions.minSdk.get().toInt()
 
@@ -63,6 +63,6 @@ dependencies {
 
 compose.resources {
     publicResClass = true
-    packageOfResClass = "com.lagradost.cloudstream4.generated.resources"
+    packageOfResClass = "app.lumora.stream.generated.resources"
     generateResClass = auto
 }

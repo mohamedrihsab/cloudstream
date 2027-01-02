@@ -8,8 +8,8 @@ import android.app.UiModeManager
 import android.content.res.AssetManager
 import android.content.res.Resources
 import android.net.Uri
-import com.lagradost.cloudstream4.DesktopPaths
-import com.lagradost.cloudstream4.data.DesktopStorage
+import app.lumora.stream.DesktopPaths
+import app.lumora.stream.data.DesktopStorage
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet

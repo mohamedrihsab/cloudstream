@@ -110,63 +110,63 @@ import com.lagradost.cloudstream3.ui.theme.liquidGlassSurface
 import com.lagradost.cloudstream3.utils.SubtitleHelper.fromTagToLanguageName
 import com.lagradost.cloudstream3.utils.SubtitleHelper.getNameNextToFlagEmoji
 import com.lagradost.cloudstream3.utils.UIHelper.navigate
-import com.lagradost.cloudstream4.compose.ActionDialog
-import com.lagradost.cloudstream4.compose.BlackButton
-import com.lagradost.cloudstream4.compose.BlackTextField
-import com.lagradost.cloudstream4.compose.IsScrolling
-import com.lagradost.cloudstream4.compose.LogBoxBlack
-import com.lagradost.cloudstream4.compose.LogBoxWhite
-import com.lagradost.cloudstream4.compose.LogText
-import com.lagradost.cloudstream4.compose.MultiSelectDialog
-import com.lagradost.cloudstream4.compose.PHONE
-import com.lagradost.cloudstream4.compose.RoundedShape
-import com.lagradost.cloudstream4.compose.Screen
-import com.lagradost.cloudstream4.compose.TV
-import com.lagradost.cloudstream4.compose.WhiteButton
-import com.lagradost.cloudstream4.compose.WhiteFilterChip
-import com.lagradost.cloudstream4.compose.WhiteIconButton
-import com.lagradost.cloudstream4.compose.focusOutline
-import com.lagradost.cloudstream4.compose.isLayout
-import com.lagradost.cloudstream4.compose.rounded
-import com.lagradost.cloudstream4.generated.resources.Res
-import com.lagradost.cloudstream4.generated.resources.no_results_found
-import com.lagradost.cloudstream4.getPlainText
-import com.lagradost.cloudstream4.rememberAppSettings
-import com.lagradost.cloudstream4.setPlainText
-import com.lagradost.cloudstream4.state.LogLevel
-import com.lagradost.cloudstream4.state.ObserveEffect
-import com.lagradost.cloudstream4.state.SearchableData
-import com.lagradost.cloudstream4.state.SortByName
-import com.lagradost.cloudstream4.theme.CloudStreamPreviewTheme
-import com.lagradost.cloudstream4.viewmodels.AddRepositoryDialog
-import com.lagradost.cloudstream4.viewmodels.DerivedRepositoryState
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.CancelPluginDownloader
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.CancelPluginsUpdate
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.ClearPluginSearch
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.DeletePlugin
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.DeleteRepository
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.DownloadPlugin
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.DownloadRepositoryWithDialog
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.FilterByInverseLanguages
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.FilterByTypes
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.ReloadRepository
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Search
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.SelectPlugin
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.SelectRepository
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.SetRepositoryDialog
-import com.lagradost.cloudstream4.viewmodels.ExtensionsAction.UpdateAllPlugins
-import com.lagradost.cloudstream4.viewmodels.ExtensionsEffect
-import com.lagradost.cloudstream4.viewmodels.ExtensionsState
-import com.lagradost.cloudstream4.viewmodels.ExtensionsViewModel2
-import com.lagradost.cloudstream4.viewmodels.FilterPlugin
-import com.lagradost.cloudstream4.viewmodels.Plugin
-import com.lagradost.cloudstream4.viewmodels.PluginStatus
-import com.lagradost.cloudstream4.viewmodels.PluginsUpdatingDialog
-import com.lagradost.cloudstream4.viewmodels.Repository
-import com.lagradost.cloudstream4.viewmodels.RepositoryInfo
-import com.lagradost.cloudstream4.viewmodels.RepositoryStatus
+import app.lumora.stream.compose.ActionDialog
+import app.lumora.stream.compose.BlackButton
+import app.lumora.stream.compose.BlackTextField
+import app.lumora.stream.compose.IsScrolling
+import app.lumora.stream.compose.LogBoxBlack
+import app.lumora.stream.compose.LogBoxWhite
+import app.lumora.stream.compose.LogText
+import app.lumora.stream.compose.MultiSelectDialog
+import app.lumora.stream.compose.PHONE
+import app.lumora.stream.compose.RoundedShape
+import app.lumora.stream.compose.Screen
+import app.lumora.stream.compose.TV
+import app.lumora.stream.compose.WhiteButton
+import app.lumora.stream.compose.WhiteFilterChip
+import app.lumora.stream.compose.WhiteIconButton
+import app.lumora.stream.compose.focusOutline
+import app.lumora.stream.compose.isLayout
+import app.lumora.stream.compose.rounded
+import app.lumora.stream.generated.resources.Res
+import app.lumora.stream.generated.resources.no_results_found
+import app.lumora.stream.getPlainText
+import app.lumora.stream.rememberAppSettings
+import app.lumora.stream.setPlainText
+import app.lumora.stream.state.LogLevel
+import app.lumora.stream.state.ObserveEffect
+import app.lumora.stream.state.SearchableData
+import app.lumora.stream.state.SortByName
+import app.lumora.stream.theme.CloudStreamPreviewTheme
+import app.lumora.stream.viewmodels.AddRepositoryDialog
+import app.lumora.stream.viewmodels.DerivedRepositoryState
+import app.lumora.stream.viewmodels.ExtensionsAction
+import app.lumora.stream.viewmodels.ExtensionsAction.CancelPluginDownloader
+import app.lumora.stream.viewmodels.ExtensionsAction.CancelPluginsUpdate
+import app.lumora.stream.viewmodels.ExtensionsAction.ClearPluginSearch
+import app.lumora.stream.viewmodels.ExtensionsAction.DeletePlugin
+import app.lumora.stream.viewmodels.ExtensionsAction.DeleteRepository
+import app.lumora.stream.viewmodels.ExtensionsAction.DownloadPlugin
+import app.lumora.stream.viewmodels.ExtensionsAction.DownloadRepositoryWithDialog
+import app.lumora.stream.viewmodels.ExtensionsAction.FilterByInverseLanguages
+import app.lumora.stream.viewmodels.ExtensionsAction.FilterByTypes
+import app.lumora.stream.viewmodels.ExtensionsAction.Init
+import app.lumora.stream.viewmodels.ExtensionsAction.ReloadRepository
+import app.lumora.stream.viewmodels.ExtensionsAction.Search
+import app.lumora.stream.viewmodels.ExtensionsAction.SelectPlugin
+import app.lumora.stream.viewmodels.ExtensionsAction.SelectRepository
+import app.lumora.stream.viewmodels.ExtensionsAction.SetRepositoryDialog
+import app.lumora.stream.viewmodels.ExtensionsAction.UpdateAllPlugins
+import app.lumora.stream.viewmodels.ExtensionsEffect
+import app.lumora.stream.viewmodels.ExtensionsState
+import app.lumora.stream.viewmodels.ExtensionsViewModel2
+import app.lumora.stream.viewmodels.FilterPlugin
+import app.lumora.stream.viewmodels.Plugin
+import app.lumora.stream.viewmodels.PluginStatus
+import app.lumora.stream.viewmodels.PluginsUpdatingDialog
+import app.lumora.stream.viewmodels.Repository
+import app.lumora.stream.viewmodels.RepositoryInfo
+import app.lumora.stream.viewmodels.RepositoryStatus
 import com.mihon.material.AppBar
 import com.mihon.material.padding
 import com.mihon.presentation.LocalBackPress
@@ -1509,7 +1509,7 @@ object ExtensionsScreen : Screen {
                                         }
                                         val res = runCatching {
                                             AndroidRepositoryManager.getPlugins(
-                                                com.lagradost.cloudstream4.viewmodels.RepositoryInfo(
+                                                app.lumora.stream.viewmodels.RepositoryInfo(
                                                     name = rawUrl,
                                                     url = rawUrl,
                                                     iconUrl = null,
@@ -1530,7 +1530,7 @@ object ExtensionsScreen : Screen {
                                     }
                                 }
                                 bulkImporting = false
-                                onAction(com.lagradost.cloudstream4.viewmodels.ExtensionsAction.Init)
+                                onAction(app.lumora.stream.viewmodels.ExtensionsAction.Init)
                                 val summary = resources.getString(R.string.bulk_import_result, added, skipped, failed)
                                 com.lagradost.cloudstream3.CommonActivity.showToast(
                                     summary,
@@ -1559,12 +1559,12 @@ object ExtensionsScreen : Screen {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        com.lagradost.cloudstream4.compose.WhiteFilterChip(
+                        app.lumora.stream.compose.WhiteFilterChip(
                             selected = !bulkMode,
                             label = stringResource(R.string.bulk_import_tab_single),
                             onClick = { if (!bulkImporting) bulkMode = false },
                         )
-                        com.lagradost.cloudstream4.compose.WhiteFilterChip(
+                        app.lumora.stream.compose.WhiteFilterChip(
                             selected = bulkMode,
                             label = stringResource(R.string.bulk_import_tab_bulk),
                             onClick = { if (!bulkImporting) bulkMode = true },

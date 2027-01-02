@@ -79,11 +79,11 @@ import com.lagradost.cloudstream3.utils.GitInfo.currentCommitHash
 import com.lagradost.cloudstream3.utils.UIHelper.clipboardHelper
 import com.lagradost.cloudstream3.utils.UIHelper.navigate
 import com.lagradost.cloudstream3.utils.txt
-import com.lagradost.cloudstream4.compose.Screen
-import com.lagradost.cloudstream4.compose.TV
-import com.lagradost.cloudstream4.compose.circleBorder
-import com.lagradost.cloudstream4.compose.focusOutline
-import com.lagradost.cloudstream4.compose.isLayout
+import app.lumora.stream.compose.Screen
+import app.lumora.stream.compose.TV
+import app.lumora.stream.compose.circleBorder
+import app.lumora.stream.compose.focusOutline
+import app.lumora.stream.compose.isLayout
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.clip
@@ -91,7 +91,7 @@ import com.lagradost.cloudstream3.ui.theme.LiquidGlassCard
 import com.lagradost.cloudstream3.ui.theme.liquidPressScale
 import com.lagradost.cloudstream3.ui.theme.liquidSpecularRim
 import com.lagradost.cloudstream3.ui.theme.rememberLiquidGlassPalette
-import com.lagradost.cloudstream4.theme.CloudStreamPreviewTheme
+import app.lumora.stream.theme.CloudStreamPreviewTheme
 import com.mihon.material.padding
 import com.mihon.presentation.settings.SearchableSettings
 import com.mihon.presentation.settings.SettingSearchResults

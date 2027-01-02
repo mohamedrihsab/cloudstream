@@ -58,7 +58,7 @@ object ProviderPopupBlocker {
         "com.lagradost.cloudstream3.utils.AppContextUtils",
         "com.lagradost.cloudstream3.utils.ProviderPopupBlocker",
         "com.lagradost.cloudstream3.utils.downloader.",
-        "com.lagradost.cloudstream4.",
+        "app.lumora.stream.",
         "com.lagradost.api.",
         "java.",
         "javax.",

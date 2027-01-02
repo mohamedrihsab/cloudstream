@@ -10,8 +10,8 @@ import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.mvvm.getStackTracePretty
 import com.lagradost.cloudstream3.mvvm.logError
-import com.lagradost.cloudstream4.state.Log
-import com.lagradost.cloudstream4.state.LogItem
+import app.lumora.stream.state.Log
+import app.lumora.stream.state.LogItem
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CancellationException

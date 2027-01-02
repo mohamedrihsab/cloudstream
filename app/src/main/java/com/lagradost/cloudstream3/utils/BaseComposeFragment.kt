@@ -13,8 +13,8 @@ import com.lagradost.cloudstream3.ui.settings.Globals.TV
 import com.lagradost.cloudstream3.ui.settings.Globals.isLandscape
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.utils.UIHelper.fixSystemBarsPadding
-import com.lagradost.cloudstream4.compose.Screen
-import com.lagradost.cloudstream4.compose.createComposeView
+import app.lumora.stream.compose.Screen
+import app.lumora.stream.compose.createComposeView
 
 abstract class BaseComposeFragment : Fragment(), Screen {
     override fun onCreateView(

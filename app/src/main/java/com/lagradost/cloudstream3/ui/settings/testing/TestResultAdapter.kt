@@ -22,7 +22,7 @@ import com.lagradost.cloudstream3.utils.Coroutines.runOnMainThread
 import com.lagradost.cloudstream3.utils.SubtitleHelper.getFlagFromIso
 import com.lagradost.cloudstream3.utils.TestingUtils
 import com.lagradost.cloudstream3.utils.TestingUtils.Logger
-import com.lagradost.cloudstream4.state.LogLevel
+import app.lumora.stream.state.LogLevel
 import java.io.File
 
 class TestResultAdapter() :

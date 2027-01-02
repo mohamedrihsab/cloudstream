@@ -8,9 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.tooling.preview.PreviewLightDark
-import com.lagradost.cloudstream4.generated.resources.Res
-import com.lagradost.cloudstream4.generated.resources.preview
-import com.lagradost.cloudstream4.theme.CloudStreamPreviewTheme
+import app.lumora.stream.generated.resources.Res
+import app.lumora.stream.generated.resources.preview
+import app.lumora.stream.theme.CloudStreamPreviewTheme
 import org.jetbrains.compose.resources.painterResource
 
 @Composable

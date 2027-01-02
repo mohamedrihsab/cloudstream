@@ -41,7 +41,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import com.lagradost.cloudstream3.ui.foryou.ForYouScreen
 import com.lagradost.cloudstream3.ui.theme.LiquidGlassSegmentedControl
-import com.lagradost.cloudstream4.compose.CloudStreamThemeAppSettings
+import app.lumora.stream.compose.CloudStreamThemeAppSettings
 import com.lagradost.cloudstream3.plugins.PluginManager
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior

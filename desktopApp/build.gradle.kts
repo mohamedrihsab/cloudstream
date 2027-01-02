@@ -55,7 +55,7 @@ kotlin {
 
 compose.resources {
     publicResClass = false
-    packageOfResClass = "com.lagradost.cloudstream4.desktop.generated.resources"
+    packageOfResClass = "app.lumora.stream.desktop.generated.resources"
     generateResClass = always
 }
 
@@ -66,7 +66,7 @@ tasks.withType<JavaExec> {
 
 compose.desktop {
     application {
-        mainClass = "com.lagradost.cloudstream4.MainKt"
+        mainClass = "app.lumora.stream.MainKt"
         jvmArgs("--enable-native-access=ALL-UNNAMED")
 
         nativeDistributions {

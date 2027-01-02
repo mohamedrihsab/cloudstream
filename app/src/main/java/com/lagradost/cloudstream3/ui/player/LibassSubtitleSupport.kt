@@ -31,7 +31,7 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.text.SubtitleParser
 import com.lagradost.cloudstream3.mvvm.logError
-import com.lagradost.cloudstream4.AppSettings
+import app.lumora.stream.AppSettings
 import com.lagradost.libass.LibassNative
 import androidx.media3.extractor.mkv.UpdatedMatroskaExtractor
 import java.io.File

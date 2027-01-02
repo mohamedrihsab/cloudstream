@@ -5,7 +5,7 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import androidx.preference.PreferenceManager
 import com.lagradost.cloudstream3.R
-import com.lagradost.cloudstream4.compose.DeviceLayout.Companion.isAutoTv
+import app.lumora.stream.compose.DeviceLayout.Companion.isAutoTv
 
 object Globals {
     var beneneCount = 0

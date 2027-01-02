@@ -33,19 +33,19 @@ import com.lagradost.cloudstream3.ui.settings.GithubReleases.APK_REPOSITORY
 import com.lagradost.cloudstream3.ui.settings.GithubReleases.APK_USERNAME
 import com.lagradost.cloudstream3.utils.GitInfo.currentCommitHash
 import com.lagradost.cloudstream3.utils.parseMarkdown
-import com.lagradost.cloudstream4.compose.BlackButton
-import com.lagradost.cloudstream4.compose.Screen
-import com.lagradost.cloudstream4.compose.WhiteButton
-import com.lagradost.cloudstream4.rememberAppSettings
-import com.lagradost.cloudstream4.viewmodels.GithubAction
-import com.lagradost.cloudstream4.viewmodels.GithubAction.AutoSearchForUpdate
-import com.lagradost.cloudstream4.viewmodels.GithubAction.Dismiss
-import com.lagradost.cloudstream4.viewmodels.GithubAction.SearchForUpdate
-import com.lagradost.cloudstream4.viewmodels.GithubAction.SkipUpdate
-import com.lagradost.cloudstream4.viewmodels.GithubAction.Update
-import com.lagradost.cloudstream4.viewmodels.GithubState
-import com.lagradost.cloudstream4.viewmodels.GithubUpdateDialogState
-import com.lagradost.cloudstream4.viewmodels.GithubViewModel
+import app.lumora.stream.compose.BlackButton
+import app.lumora.stream.compose.Screen
+import app.lumora.stream.compose.WhiteButton
+import app.lumora.stream.rememberAppSettings
+import app.lumora.stream.viewmodels.GithubAction
+import app.lumora.stream.viewmodels.GithubAction.AutoSearchForUpdate
+import app.lumora.stream.viewmodels.GithubAction.Dismiss
+import app.lumora.stream.viewmodels.GithubAction.SearchForUpdate
+import app.lumora.stream.viewmodels.GithubAction.SkipUpdate
+import app.lumora.stream.viewmodels.GithubAction.Update
+import app.lumora.stream.viewmodels.GithubState
+import app.lumora.stream.viewmodels.GithubUpdateDialogState
+import app.lumora.stream.viewmodels.GithubViewModel
 import com.mihon.material.padding
 
 object MainActivityScreen : Screen {
